@@ -212,7 +212,7 @@ async function tenantView() {
   h += '</div>';
   h += serahCards(d);
   h += helpCard(d);
-  h += '<p class="mut" style="text-align:center">v19</p>';
+  h += '<p class="mut" style="text-align:center">v20</p>';
   $('#app').innerHTML = h;
   initPush(d);
   bonusLoad();
@@ -279,12 +279,21 @@ function payDlg(id, sisa) {
   const d = $('#dlg');
   d.innerHTML = `<h3 style="margin-top:0">Konfirmasi pembayaran</h3>
     <label>Jumlah yang dibayar (Rp)</label><input id="pj" type="number" inputmode="numeric" value="${sisa}">
-    <label>Foto bukti transfer</label><input id="pf" type="file" accept="image/*">
+    <label>Metode pembayaran</label><select id="pm" onchange="payMetode()"><option>Transfer</option><option>Tunai</option></select>
+    <div id="pfw"><label>Bukti transfer <span style="color:#dc2626">*</span></label><input id="pf" type="file" accept="image/*" onchange="payMetode()">
+    <div class="mut" style="margin:-6px 0 10px">Lampirkan screenshot bukti transfer.</div></div>
     <label>Catatan (opsional)</label><input id="pc" maxlength="150">
-    <div class="actions"><button id="pbtn" onclick="payGo('${id}')">Kirim</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>
+    <div class="actions"><button id="pbtn" onclick="payGo('${id}')" disabled>Kirim</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>
     <p class="mut">Pembayaran akan dicek dan dikonfirmasi oleh pengelola.</p>
     ${window.BONUS && window.BONUS.status === 'Diterapkan' ? '<p class="ok" style="margin:8px 0 0">🎁 Ketuk Kirim di sini (termasuk untuk pembayaran tunai) supaya Bonus Aktivasi Anda tercatat.</p>' : ''}`;
   d.showModal();
+  payMetode();
+}
+/* v20: bukti wajib untuk Transfer; untuk Tunai bukti disembunyikan dan opsional */
+function payMetode() {
+  const tf = $('#pm').value === 'Transfer';
+  $('#pfw').style.display = tf ? '' : 'none';
+  $('#pbtn').disabled = PAYING || (tf && !$('#pf').files[0]);
 }
 function compress(file, maxPx, q) {
   return new Promise((res, rej) => {
@@ -297,18 +306,20 @@ function compress(file, maxPx, q) {
 let PAYING = false;
 async function payGo(id) {
   if (PAYING) return;
+  const metode = $('#pm').value;
+  if (metode === 'Transfer' && !$('#pf').files[0]) return toast('Lampirkan screenshot bukti transfer.');
   PAYING = true;
   const btn = $('#pbtn'); btn.disabled = true; btn.textContent = 'Mengirim…';
   busyOn('Mengirim pembayaran… mohon tunggu, jangan klik lagi');
   let r = null;
   try {
     r = await safe(async () => {
-      const f = $('#pf').files[0];
+      const f = metode === 'Transfer' ? $('#pf').files[0] : null;
       const bukti = f ? { mime: 'image/jpeg', data: await compress(f) } : null;
-      return api('submitPayment', { token: TOKEN, tagihan_id: id, jumlah: $('#pj').value, catatan: $('#pc').value, bukti });
+      return api('submitPayment', { token: TOKEN, tagihan_id: id, jumlah: $('#pj').value, catatan: $('#pc').value, metode, bukti });
     });
   } finally { PAYING = false; busyOff(); }
-  btn.disabled = false; btn.textContent = 'Kirim';
+  btn.textContent = 'Kirim'; payMetode();
   if (r) { $('#dlg').close(); toast('Terkirim, menunggu konfirmasi pengelola'); tenantView(); }
 }
 
