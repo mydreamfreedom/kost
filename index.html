@@ -853,6 +853,8 @@ function waLink(b) {
   const msg = `Halo ${b.nama}, mengingatkan tagihan kost ${b.jenis === 'Deposit' ? 'deposit' : periodeLabel(b.periode)} sebesar ${rp(b.sisa)}${b.denda > 0 ? ' (termasuk denda ' + rp(b.denda) + ')' : ''}, jatuh tempo ${tgl(b.jatuh_tempo)}. Cek dashboard Anda atau hubungi kami jika ada kendala. Terima kasih.`;
   return 'https://wa.me/' + hp + '?text=' + encodeURIComponent(msg);
 }
+/* Daftar pembayaran per tagihan + tombol "Lihat bukti" (Tunai = tanpa bukti) */
+const payList = a => (a && a.length) ? '<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">' + a.map(p => `<div class="row" style="margin:4px 0"><span class="mut">${tgl(p.tanggal)} • ${esc(p.metode)} • ${rp(p.jumlah)}${p.status !== 'Dikonfirmasi' ? ' • ' + esc(p.status) : ''}</span>${p.bukti_url ? `<a class="btn sm sec" style="text-decoration:none;font-size:13px;padding:6px 10px;color:#111" target="_blank" rel="noopener" href="${esc(p.bukti_url)}">Lihat bukti</a>` : `<span class="mut">${p.metode === 'Tunai' ? 'Tunai (tanpa bukti)' : 'Tanpa bukti'}</span>`}</div>`).join('') + '</div>' : '';
 function tTagihan() {
   const f = window.TF || 'belum';
   const list = AD.bills.filter(b => f === 'semua' || (f === 'belum' ? b.sisa > 0 : f === 'telat' ? b.sisa > 0 && b.selisih_hari < 0 : b.sisa <= 0));
@@ -862,6 +864,7 @@ function tTagihan() {
     h += `<div class="card"><div class="row"><b>${esc(b.nama)} <span class="mut">• ${esc(b.kamar)} ${esc(b.lokasi)}</span></b>${badge(b)}</div>
       <div class="mut">${b.jenis === 'Deposit' ? 'Deposit' : b.jenis + ' ' + periodeLabel(b.periode)} • ${tgl(b.jatuh_tempo)}</div>
       <div class="row" style="margin-top:6px"><span>Pokok ${rp(b.jumlah)}${b.denda ? ' + denda <span class="neg">' + rp(b.denda) + '</span>' : ''}${b.keringanan ? ' − keringanan ' + rp(b.keringanan) : ''}</span><b>Sisa ${rp(b.sisa)}</b></div>
+      ${payList(b.bayar)}
       ${b.sisa > 0 ? `<div class="actions"><button class="sm" onclick="cashDlg('${b.tagihan_id}',${b.sisa})">Catat tunai</button>
         ${b.denda - b.keringanan > 0 ? `<button class="sm sec" onclick="waiveDlg('${b.tagihan_id}',${b.denda - b.keringanan})">Keringanan denda</button>` : ''}
         ${b.hp ? `<a class="btn sm" style="background:#25d366;text-decoration:none;font-size:13px;padding:6px 10px" target="_blank" rel="noopener" href="${waLink(b)}">Kirim via WA</a>` : ''}</div>` : ''}</div>`;
