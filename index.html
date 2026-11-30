@@ -13,7 +13,7 @@
 (function () {
   var q = new URLSearchParams(location.search), base = location.origin + location.pathname.replace(/[^\/]*$/, ''), href = 'manifest.json';
   if (q.get('admin') !== null) href = 'manifest-admin.json';
-  else if (q.get('kosong') === null && q.get('aturan') === null) {
+  else if (q.get('kosong') === null && q.get('aturan') === null && q.get('antre') === null) {
     var tk = q.get('t'); try { tk = tk || localStorage.getItem('kost_token'); } catch (e) {}
     if (tk) {
       try {
@@ -135,7 +135,7 @@ function drawPublic() {
   let h = '';
   if (locs.length > 1) h += '<div class="tabs"><button class="' + (!f ? 'on' : '') + '" onclick="window.PL=\'\';drawPublic()">Semua lokasi</button>' + locs.map((l, i) => `<button class="${f === l ? 'on' : ''}" onclick="window.PL=window.PLOCS[${i}];drawPublic()">${esc(l)}</button>`).join('') + '</div>';
   const btn = (msg, label) => wa ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;background:#25d366;margin-top:8px" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">${label}</a>` : '';
-  if (!list.length) h += `<div class="card"><b>Saat ini semua kamar sedang terisi.</b><div class="mut" style="margin-top:4px">Hubungi kami untuk masuk daftar tunggu.</div>${btn('Halo, saya ingin menanyakan kamar kost. Apakah ada yang akan kosong?', 'Hubungi via WhatsApp')}</div>`;
+  if (!list.length) h += `<div class="card"><b>Saat ini semua kamar sedang terisi.</b><div class="mut" style="margin-top:4px">Daftar antrean dulu, kami hubungi Anda begitu ada kamar yang kosong.</div><a class="btn" style="display:block;text-align:center;text-decoration:none;margin-top:8px" href="?antre">Daftar antrean kamar</a>${btn('Halo, saya ingin menanyakan kamar kost. Apakah ada yang akan kosong?', 'Atau tanya via WhatsApp')}</div>`;
   list.forEach(r => {
     const msg = `Halo, saya tertarik dengan kamar ${r.nama} di ${r.lokasi} (${rp(r.harga_sewa)}/bulan). Apakah masih tersedia?`;
     h += `<div class="card">${r.foto_url ? `<img src="${esc(r.foto_url)}" alt="" loading="lazy" style="width:100%;max-height:200px;object-fit:cover;border-radius:10px;margin-bottom:8px">` : ''}
@@ -145,8 +145,53 @@ function drawPublic() {
       ${r.fasilitas ? `<div class="mut">${esc(r.fasilitas)}</div>` : ''}
       ${btn(msg, 'Tanya via WhatsApp')}</div>`;
   });
+  if (list.length) h += `<p class="mut" style="text-align:center">Belum ada yang cocok? <a href="?antre">Daftar antrean kamar</a></p>`;
   h += `<p class="mut" style="text-align:center">Diperbarui ${tgl(d.diperbarui)} • v17</p>`;
   $('#app').innerHTML = h;
+}
+
+/* ================= HALAMAN PUBLIK: DAFTAR ANTREAN (?antre) ================= */
+async function antreView() {
+  $('#hSub').textContent = 'Daftar antrean kamar';
+  try { window.PUB = await api('availability'); }
+  catch (e) { $('#app').innerHTML = '<div class="card neg">' + esc(e.message) + '</div>'; return; }
+  $('#hTitle').textContent = window.PUB.nama_usaha || 'Antrean Kamar';
+  document.title = 'Daftar antrean • ' + (window.PUB.nama_usaha || 'Kost');
+  drawAntre();
+}
+function drawAntre() {
+  const d = window.PUB, ada = d.rooms.length;
+  const locs = (d.locations || []).map(l => `<option value="${esc(l.lokasi_id)}">${esc(l.nama)}</option>`).join('');
+  let h = '';
+  if (ada) h += `<div class="ok">Ada ${ada} kamar yang tersedia atau akan tersedia. <a href="?kosong">Lihat daftar kamar</a> dulu sebelum mendaftar antrean.</div>`;
+  h += `<div class="card"><h3 style="margin-top:0">Daftar antrean kamar</h3>
+    <p class="mut" style="margin-top:0">Kamar sedang penuh? Daftarkan diri Anda. Begitu ada kamar yang cocok, kami akan menghubungi Anda lewat WhatsApp sesuai urutan pendaftaran.</p>
+    <label>Nama lengkap</label><input id="an" maxlength="60" autocomplete="name">
+    <label>Nomor WhatsApp aktif</label><input id="ah" inputmode="tel" autocomplete="tel" placeholder="0812xxxxxxxx">
+    <label>Lokasi yang diminati</label><select id="al"><option value="">Mana saja</option>${locs}</select>
+    <label>Budget maksimal per bulan (opsional)</label><input id="ab" type="number" inputmode="numeric" placeholder="contoh: 1500000">
+    <label>Rencana tanggal masuk (opsional)</label><input id="at" type="date" min="${esc(d.diperbarui)}">
+    <label>Catatan (opsional)</label><input id="ac" maxlength="200" placeholder="contoh: butuh kamar dengan AC">
+    <input id="aw" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+    <button class="big-btn" id="abtn" onclick="antreGo()">Daftar antrean</button>
+    <p class="mut" style="margin-bottom:0">Data Anda hanya dipakai untuk menghubungi Anda terkait kamar kost.</p></div>`;
+  $('#app').innerHTML = h;
+}
+let ANTRE_BUSY = false;
+async function antreGo() {
+  if (ANTRE_BUSY) return;
+  const nama = $('#an').value.trim(), hp = $('#ah').value.trim();
+  if (nama.length < 2) return toast('Nama wajib diisi');
+  if (!/^62\d{8,13}$/.test(waNum(hp))) return toast('Nomor WhatsApp tidak valid. Contoh: 0812xxxxxxxx');
+  ANTRE_BUSY = true; const b = $('#abtn'); b.disabled = true; b.textContent = 'Mengirim…';
+  const r = await safe(() => api('joinQueue', { nama, hp, lokasi_id: $('#al').value, budget_maks: $('#ab').value, tanggal_masuk: $('#at').value, catatan: $('#ac').value, web: $('#aw').value }));
+  ANTRE_BUSY = false;
+  if (!r) { b.disabled = false; b.textContent = 'Daftar antrean'; return; }
+  const wa = waNum(window.PUB.wa), msg = `Halo, saya ${nama}. Saya baru mendaftar antrean kamar kost lewat link. Mohon dicatat ya 🙏`;
+  $('#app').innerHTML = `<div class="card"><h3 style="margin-top:0">✅ Anda sudah masuk antrean</h3>
+    <p>Terima kasih, <b>${esc(nama)}</b>. Kami akan menghubungi Anda lewat WhatsApp di nomor <b>${esc(waNum(hp))}</b> begitu ada kamar yang cocok. Mohon tetap aktifkan nomor tersebut.</p>
+    ${wa ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;background:#25d366" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(msg)}">Kabari pengelola via WhatsApp</a>` : ''}
+    <p class="mut" style="margin-bottom:0"><a href="?kosong">Lihat daftar kamar</a></p></div>`;
 }
 
 /* ================= PENGHUNI ================= */
@@ -157,6 +202,7 @@ let CFG = null;
 
 async function start() {
   if (new URLSearchParams(location.search).get('kosong') !== null) return publicView();
+  if (new URLSearchParams(location.search).get('antre') !== null) return antreView();
   if (new URLSearchParams(location.search).get('aturan') !== null) return aturanView();
   try { CFG = await api('config'); $('#hTitle').textContent = CFG.nama_usaha || 'Dashboard Kost'; } catch (e) { $('#app').innerHTML = '<div class="card neg">' + esc(e.message) + '</div>'; return; }
   const p = new URLSearchParams(location.search);
@@ -212,7 +258,7 @@ async function tenantView() {
   h += '</div>';
   h += serahCards(d);
   h += helpCard(d);
-  h += '<p class="mut" style="text-align:center">v20</p>';
+  h += '<p class="mut" style="text-align:center">v21</p>';
   $('#app').innerHTML = h;
   initPush(d);
   bonusLoad();
@@ -500,7 +546,7 @@ async function doLogin() {
 }
 function logout() { localStorage.removeItem('kost_admin'); SES = ''; loginView(); }
 /* Layar proses: semua aksi yang MENULIS data dikunci (modal) sampai selesai, supaya tidak terklik dua kali */
-const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover']);
+const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet']);
 let BUSY = false;
 $('#busy').addEventListener('cancel', e => e.preventDefault());
 function busyOn(txt) { $('#busyTxt').textContent = txt; const b = $('#busy'); if (!b.open) b.showModal(); }
@@ -520,9 +566,9 @@ async function loadAdmin() {
   drawAdmin();
 }
 function drawAdmin() {
-  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
+  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['antrean', 'Antrean' + (antreMenunggu() ? ' (' + antreMenunggu() + ')' : '')], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
   $('#app').innerHTML = '<div class="tabs">' + tabs.map(t => `<button class="${TAB === t[0] ? 'on' : ''}" onclick="TAB='${t[0]}';drawAdmin()">${t[1]}</button>`).join('') + '<button class="sec" onclick="loadAdmin()">⟳</button><button class="sec" onclick="logout()">Keluar</button></div><div id="tab"></div>';
-  ({ ringkas: tRingkas, kamar: tKamar, tagihan: tTagihan, konfirmasi: tKonfirmasi, penghuni: tPenghuni, notif: tNotif, keluhan: tKeluhan, biaya: tBiaya, laporan: tLaporan })[TAB]();
+  ({ ringkas: tRingkas, kamar: tKamar, antrean: tAntrean, tagihan: tTagihan, konfirmasi: tKonfirmasi, penghuni: tPenghuni, notif: tNotif, keluhan: tKeluhan, biaya: tBiaya, laporan: tLaporan })[TAB]();
 }
 const belumPush = () => AD.tenants.filter(t => !t.push_aktif).length;
 const keluhanBaru = () => (AD.keluhan || []).filter(k => k.status === 'Baru').length;
@@ -569,7 +615,7 @@ function roomBadge(r) {
 function kosongBase() { return (AD.frontend_url || location.origin + location.pathname).replace(/\/$/, ''); }
 function kosongText() {
   const rows = AD.rooms.filter(isBebas);
-  if (!rows.length) return 'Mohon maaf, saat ini semua kamar sedang terisi. Silakan hubungi kami untuk daftar tunggu 🙏';
+  if (!rows.length) return 'Mohon maaf, saat ini semua kamar sedang terisi. Silakan daftar antrean, kami hubungi Anda begitu ada kamar kosong 🙏\n' + kosongBase() + '/?antre';
   const by = {};
   rows.forEach(r => { const l = r.lokasi || 'Lainnya'; (by[l] = by[l] || []).push(r); });
   let t = 'Kamar tersedia - ' + (AD.nama_usaha || 'Kost') + '\n';
@@ -577,13 +623,13 @@ function kosongText() {
     t += '\n*' + l + '*\n';
     by[l].forEach(r => { t += '• ' + r.nama + ' - ' + rp(r.harga_sewa) + '/bulan' + (r.fasilitas ? ' (' + r.fasilitas + ')' : '') + (r.status === 'Akan Kosong' ? ' - tersedia mulai ' + tgl(r.tersedia_mulai) : '') + '\n'; });
   });
-  return t + '\nLihat selengkapnya: ' + kosongBase() + '/?kosong';
+  return t + '\nLihat selengkapnya: ' + kosongBase() + '/?kosong\nBelum cocok? Daftar antrean: ' + kosongBase() + '/?antre';
 }
 function tKamar() {
   const f = window.RF || 'bebas';
   const flt = { bebas: isBebas, dibooking: r => r.dibooking, terisi: r => r.status === 'Terisi' || r.status === 'Akan Kosong', semua: () => true }[f];
   const list = AD.rooms.filter(flt);
-  let h = `<div class="actions" style="margin:0 0 10px"><button class="sm" onclick="copyLink(kosongText())">Salin teks untuk calon penghuni</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?kosong')">Salin link cek kamar</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?aturan')">Salin link tata tertib</button></div>`;
+  let h = `<div class="actions" style="margin:0 0 10px"><button class="sm" onclick="copyLink(kosongText())">Salin teks untuk calon penghuni</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?kosong')">Salin link cek kamar</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?antre')">Salin link antrean</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?aturan')">Salin link tata tertib</button></div>`;
   h += `<div class="tabs">${[['bebas', 'Bisa ditawarkan (' + AD.rooms.filter(isBebas).length + ')'], ['dibooking', 'Dibooking'], ['terisi', 'Terisi'], ['semua', 'Semua']].map(x => `<button class="${f === x[0] ? 'on' : ''}" onclick="window.RF='${x[0]}';tKamar()">${x[1]}</button>`).join('')}</div>`;
   const by = {};
   list.forEach(r => { const l = r.lokasi || 'Tanpa lokasi'; (by[l] = by[l] || []).push(r); });
@@ -634,6 +680,135 @@ function planDlg(pid) {
 }
 async function planGo(pid) { if (await safe(() => A('planMoveOut', { penghuni_id: pid, tanggal_keluar: $('#pt').value }))) { $('#dlg').close(); toast('Tersimpan'); loadAdmin(); } }
 
+/* ---- Antrean calon penghuni (v21): pencocokan ke kamar kosong / akan kosong, tawaran berbatas waktu, booking ---- */
+const PESAN_TAWARAN_DEFAULT = `Halo {nama} 👋
+Kabar baik dari {usaha}! Kamar {kamar} di {lokasi} ({harga}/bulan) {tersedia}.
+
+Apakah Anda masih berminat? Mohon konfirmasi sebelum {batas}. Jika belum ada kabar, kamar akan kami tawarkan ke calon berikutnya.{booking}
+
+Terima kasih 🙏`;
+const antreN = s => (AD.antrean || []).filter(a => a.status === s).length;
+const antreMenunggu = () => (AD.antrean || []).filter(a => a.status === 'Menunggu').length;
+const roomOf = id => AD.rooms.find(r => r.kamar_id === id);
+const roomLabel = id => { const r = roomOf(id); return r ? 'Kamar ' + r.nama + ' (' + r.lokasi + ')' : 'kamar'; };
+const fmtBatas = s => s ? tgl(s.slice(0, 10)) + ' pukul ' + s.slice(11, 16).replace(':', '.') : '';
+// Calon berstatus Menunggu yang cocok dengan kamar: lokasi, budget, dan tanggal masuk (maks 14 hari setelah kamar tersedia). Urut: yang daftar lebih dulu.
+function kandidat(r) {
+  const avail = r.status === 'Akan Kosong' ? r.tersedia_mulai : AD.hari_ini;
+  return (AD.antrean || []).filter(a => a.status === 'Menunggu' && (!a.lokasi_id || a.lokasi_id === r.lokasi_id) && (!a.budget_maks || a.budget_maks >= r.harga_sewa) && (!a.tanggal_masuk || a.tanggal_masuk <= plusDays(avail, 14)));
+}
+function pesanTawaran(a, r) {
+  const cfg = AD.antre_cfg || {};
+  const v = { nama: a.nama, usaha: AD.nama_usaha || 'Kost', kamar: r.nama, lokasi: r.lokasi, harga: rp(r.harga_sewa),
+    tersedia: r.status === 'Akan Kosong' ? 'akan tersedia mulai ' + tgl(r.tersedia_mulai) : 'sudah tersedia',
+    batas: fmtBatas(a.tawaran_sampai), booking: cfg.uang_booking > 0 ? '\n\nUntuk mengunci kamar, diperlukan uang booking ' + rp(cfg.uang_booking) + '.' : '' };
+  return (cfg.pesan || PESAN_TAWARAN_DEFAULT).replace(/\{(nama|usaha|kamar|lokasi|harga|tersedia|batas|booking)\}/g, (m, k) => v[k]);
+}
+function tAntrean() {
+  const f = window.QF || 'menunggu', all = AD.antrean || [];
+  const proses = all.filter(a => ['Ditawari', 'Dibooking', 'Kedaluwarsa'].includes(a.status));
+  const flt = { menunggu: a => a.status === 'Menunggu', proses: a => ['Ditawari', 'Dibooking', 'Kedaluwarsa'].includes(a.status), selesai: a => ['Masuk', 'Batal'].includes(a.status), semua: () => true }[f];
+  const bebas = AD.rooms.filter(isBebas);
+  let h = `<div class="actions" style="margin:0 0 10px"><button class="sm" onclick="antreAddDlg()">+ Tambah calon</button><button class="sm sec" onclick="copyLink(kosongBase()+'/?antre')">Salin link antrean</button></div>`;
+  h += `<h3 style="margin:6px 4px 8px">Kamar yang bisa diisi</h3>`;
+  if (!bebas.length) h += `<div class="card mut">Semua kamar terisi dan belum ada rencana keluar. Calon akan dicocokkan otomatis begitu ada penghuni yang diberi tanggal keluar (tab Penghuni).</div>`;
+  bebas.forEach(r => {
+    const ks = kandidat(r), tw = all.find(a => a.status === 'Ditawari' && a.kamar_id === r.kamar_id);
+    h += `<div class="card"><div class="row"><b>Kamar ${esc(r.nama)} • ${esc(r.lokasi)}</b><span>${roomBadge(r)}</span></div>
+      <div class="mut">${rp(r.harga_sewa)}/bln${r.status === 'Akan Kosong' ? ' • ' + esc(r.penghuni) + ' keluar ' + tgl(r.tersedia_mulai) : ' • sudah kosong'}</div>
+      ${tw ? `<div class="ok" style="margin:8px 0 0;background:#eff6ff;border-color:#93c5fd">⏳ Ditawarkan ke <b>${esc(tw.nama)}</b> sampai ${fmtBatas(tw.tawaran_sampai)}</div>` : ''}
+      ${ks.length ? ks.slice(0, 4).map((a, i) => `<div class="row" style="margin-top:8px;border-top:1px solid var(--line);padding-top:8px"><div><b>${i + 1}. ${esc(a.nama)}</b><div class="mut">${antreInfo(a)}</div></div><button class="sm" onclick="offerDlg('${a.antre_id}','${r.kamar_id}')">Tawarkan</button></div>`).join('') + (ks.length > 4 ? `<div class="mut" style="margin-top:6px">+${ks.length - 4} calon lain di daftar bawah</div>` : '')
+        : `<div class="mut" style="margin-top:8px;color:var(--warn)">⚠️ Belum ada calon yang cocok. Bagikan link antrean atau teks kamar kosong.</div>`}</div>`;
+  });
+  h += `<h3 style="margin:14px 4px 8px">Daftar calon</h3><div class="tabs">${[['menunggu', 'Menunggu (' + antreMenunggu() + ')'], ['proses', 'Proses (' + proses.length + ')'], ['selesai', 'Selesai'], ['semua', 'Semua']].map(x => `<button class="${f === x[0] ? 'on' : ''}" onclick="window.QF='${x[0]}';tAntrean()">${x[1]}</button>`).join('')}</div>`;
+  const list = all.filter(flt);
+  if (!list.length) h += '<div class="card mut">Tidak ada calon pada filter ini.</div>';
+  list.forEach(a => { h += antreCard(a); });
+  $('#tab').innerHTML = h;
+}
+const antreInfo = a => esc(a.lokasi) + (a.budget_maks ? ' • maks ' + rp(a.budget_maks) : '') + (a.tanggal_masuk ? ' • ingin masuk ' + tgl(a.tanggal_masuk) : '');
+function antreCard(a) {
+  const id = a.antre_id, B = { Menunggu: 'b-gray', Ditawari: 'b-blue', Dibooking: 'b-ok', Kedaluwarsa: 'b-warn', Masuk: 'b-ok', Batal: 'b-bad' }[a.status] || 'b-gray';
+  let info = '', act = '';
+  if (a.status === 'Ditawari') info = `⏳ ${esc(roomLabel(a.kamar_id))}, jawab sebelum ${fmtBatas(a.tawaran_sampai)}`;
+  if (a.status === 'Kedaluwarsa') info = `⌛ Tawaran ${esc(roomLabel(a.kamar_id))} lewat batas waktu (${fmtBatas(a.tawaran_sampai)})`;
+  if (a.status === 'Dibooking') info = `🔒 Dibooking: ${esc(roomLabel(a.kamar_id))}`;
+  const chat = `<button class="sm sec" onclick="antreChat('${id}')">Chat WA</button>`;
+  if (a.status === 'Menunggu') act = `<button class="sm" onclick="offerDlg('${id}')">Tawarkan kamar</button>${chat}<button class="sm sec" onclick="antreSet('${id}','Batal')">Batal</button>`;
+  if (a.status === 'Ditawari') act = `<button class="sm" onclick="bookQDlg('${id}')">Setuju → booking</button><button class="sm sec" onclick="kirimTawaran('${id}')">Kirim ulang WA</button><button class="sm sec" onclick="antreSet('${id}','Menunggu')">Tidak jawab / tolak</button>`;
+  if (a.status === 'Kedaluwarsa') act = `<button class="sm" onclick="offerDlg('${id}','${a.kamar_id}')">Tawarkan lagi</button><button class="sm sec" onclick="antreSet('${id}','Menunggu')">Kembali menunggu</button><button class="sm sec" onclick="antreSet('${id}','Batal')">Batal</button>`;
+  if (a.status === 'Dibooking') act = `<button class="sm" onclick="tenantDlg('${a.kamar_id}')">Isi penghuni</button><button class="sm sec" onclick="antreSet('${id}','Masuk')">Sudah masuk</button>${chat}<button class="sm sec" onclick="antreSet('${id}','Batal')">Batal</button>`;
+  if (a.status === 'Masuk' || a.status === 'Batal') act = `<button class="sm sec" onclick="antreSet('${id}','Menunggu')">Kembalikan ke menunggu</button>`;
+  return `<div class="card"><div class="row"><b>${esc(a.nama)}</b><span class="badge ${B}">${a.status}</span></div>
+    <div class="mut">${antreInfo(a)}<br>Daftar ${tgl(a.waktu.slice(0, 10))} • ${esc(a.sumber || '')} • ${esc(a.hp)}${a.catatan ? '<br>“' + esc(a.catatan) + '”' : ''}</div>
+    ${info ? `<div style="margin-top:6px">${info}</div>` : ''}<div class="actions">${act}</div></div>`;
+}
+function antreChat(id) {
+  const a = AD.antrean.find(x => x.antre_id === id); if (!a) return;
+  bukaWA(waNum(a.hp), `Halo ${a.nama}, kami dari ${AD.nama_usaha || 'Kost'} terkait pendaftaran antrean kamar kost Anda 🙏`);
+}
+async function antreSet(id, status) {
+  const a = AD.antrean.find(x => x.antre_id === id); if (!a) return;
+  if (status === 'Batal' && !confirm('Batalkan ' + a.nama + ' dari antrean?' + (a.status === 'Dibooking' ? ' Booking kamarnya ikut dilepas.' : ''))) return;
+  if (status === 'Menunggu' && a.status === 'Ditawari' && !confirm(a.nama + ' dikembalikan ke daftar menunggu? Kamar bisa ditawarkan ke calon lain.')) return;
+  if (await safe(() => A('queueSet', { antre_id: id, status }))) { toast('Tersimpan'); loadAdmin(); }
+}
+function antreAddDlg() {
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Tambah calon ke antrean</h3>
+    <label>Nama</label><input id="qn" maxlength="60"><label>No. WhatsApp</label><input id="qh" inputmode="tel">
+    <label>Lokasi diminati</label><select id="ql"><option value="">Mana saja</option>${(AD.locations || []).map(l => `<option value="${esc(l.lokasi_id)}">${esc(l.nama)}</option>`).join('')}</select>
+    <label>Budget maksimal per bulan (opsional)</label><input id="qb" type="number" inputmode="numeric">
+    <label>Rencana tanggal masuk (opsional)</label><input id="qt" type="date">
+    <label>Catatan (opsional)</label><input id="qc" maxlength="200">
+    <div class="actions"><button onclick="antreAddGo()">Simpan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function antreAddGo() {
+  if (await safe(() => A('queueAdd', { nama: $('#qn').value, hp: $('#qh').value, lokasi_id: $('#ql').value, budget_maks: $('#qb').value, tanggal_masuk: $('#qt').value, catatan: $('#qc').value }))) { $('#dlg').close(); toast('Calon ditambahkan'); loadAdmin(); }
+}
+function roomOptions(sel) {
+  return AD.rooms.filter(isBebas).map(r => `<option value="${r.kamar_id}" ${r.kamar_id === sel ? 'selected' : ''}>${esc(r.lokasi)} - ${esc(r.nama)} (${rp(r.harga_sewa)}${r.status === 'Akan Kosong' ? ', kosong ' + tgl(r.tersedia_mulai) : ''})</option>`).join('');
+}
+function offerDlg(id, kid) {
+  const a = AD.antrean.find(x => x.antre_id === id); if (!a) return;
+  if (!AD.rooms.some(isBebas)) return toast('Belum ada kamar kosong atau akan kosong untuk ditawarkan');
+  const d = $('#dlg'), cfg = AD.antre_cfg || {};
+  d.innerHTML = `<h3 style="margin-top:0">Tawarkan kamar ke ${esc(a.nama)}</h3><div class="mut">${antreInfo(a)}</div>
+    <label>Kamar</label><select id="ok">${roomOptions(kid)}</select>
+    <label>Batas waktu menjawab (jam)</label><input id="oj" type="number" inputmode="numeric" min="1" max="168" value="${cfg.jam || 24}">
+    <p class="mut">Setelah dicatat, kirim tawaran lewat WhatsApp. Jika tidak dijawab sampai batas waktu, tawaran kedaluwarsa dan kamar bisa ditawarkan ke calon berikutnya.</p>
+    <div class="actions"><button onclick="offerGo('${id}')">Catat tawaran</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function offerGo(id) {
+  const kid = $('#ok').value, r = await safe(() => A('queueTawari', { antre_id: id, kamar_id: kid, jam: $('#oj').value }));
+  if (!r) return;
+  const a = AD.antrean.find(x => x.antre_id === id);
+  Object.assign(a, { status: 'Ditawari', kamar_id: kid, tawaran_sampai: r.tawaran_sampai });
+  tAntrean();
+  $('#dlg').innerHTML = `<h3 style="margin-top:0">✅ Tawaran tercatat</h3><p>${esc(a.nama)} ditawari ${esc(roomLabel(kid))}. Batas menjawab: <b>${fmtBatas(r.tawaran_sampai)}</b>.</p>
+    <div class="actions"><button style="background:#25d366" onclick="kirimTawaran('${id}')">Kirim via WhatsApp</button><button class="sec" onclick="$('#dlg').close();loadAdmin()">Selesai</button></div>`;
+}
+function kirimTawaran(id) {
+  const a = AD.antrean.find(x => x.antre_id === id), r = a && roomOf(a.kamar_id); if (!a || !r) return;
+  bukaWA(waNum(a.hp), pesanTawaran(a, r));
+}
+function bookQDlg(id) {
+  const a = AD.antrean.find(x => x.antre_id === id); if (!a) return;
+  const d = $('#dlg'), cfg = AD.antre_cfg || {};
+  d.innerHTML = `<h3 style="margin-top:0">Kunci kamar untuk ${esc(a.nama)}</h3>
+    <label>Kamar</label><select id="bk">${roomOptions(a.kamar_id)}</select>
+    <label>Booking berlaku sampai (kosongkan = tanpa batas)</label><input id="bq" type="date" value="${plusDays(AD.hari_ini, 7)}">
+    ${cfg.uang_booking > 0 ? `<p class="mut">Uang booking yang disebut di tawaran: ${rp(cfg.uang_booking)}. Catat penerimaannya secara manual.</p>` : ''}
+    <p class="mut">Kamar ditandai Dibooking dan tidak muncul di halaman publik. Saat penghuni masuk, ketuk "Isi penghuni" (nama dan nomor HP terisi otomatis).</p>
+    <div class="actions"><button onclick="bookQGo('${id}')">Kunci kamar</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function bookQGo(id) {
+  if (await safe(() => A('queueBook', { antre_id: id, kamar_id: $('#bk').value, booking_sampai: $('#bq').value }))) { $('#dlg').close(); toast('Kamar dikunci untuk calon'); loadAdmin(); }
+}
+
 /* ---- Kartu "Pasang aplikasi" di layar HP pengelola ---- */
 function installCard() {
   const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -662,6 +837,7 @@ function tRingkas() {
   $('#tab').innerHTML = installCard() + `<div class="grid">
     <div class="stat"><span class="mut">Hunian</span><b>${r.kamar_terisi}/${r.kamar_total}</b></div>
     <div class="stat" onclick="TAB='kamar';drawAdmin()" style="cursor:pointer"><span class="mut">Kamar kosong</span><b>${r.kamar_kosong}</b><span class="mut">${r.kamar_akan_kosong} akan kosong</span></div>
+    <div class="stat" onclick="TAB='antrean';drawAdmin()" style="cursor:pointer"><span class="mut">Antrean menunggu</span><b>${antreMenunggu()}</b><span class="mut">calon penghuni</span></div>
     <div class="stat"><span class="mut">Tunggakan</span><b class="${r.tunggakan_total ? 'neg' : ''}">${rp(r.tunggakan_total)}</b><span class="mut">${r.tunggakan_jumlah} tagihan</span></div>
     <div class="stat"><span class="mut">Lunas bulan ini</span><b>${sudah}/${bayarBulanIni.length}</b></div>
     <div class="stat"><span class="mut">Menunggu konfirmasi</span><b>${r.menunggu_konfirmasi}</b></div>
