@@ -546,7 +546,7 @@ async function doLogin() {
 }
 function logout() { localStorage.removeItem('kost_admin'); SES = ''; loginView(); }
 /* Layar proses: semua aksi yang MENULIS data dikunci (modal) sampai selesai, supaya tidak terklik dua kali */
-const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet']);
+const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet', 'tamuAdd', 'pelanggaranAdd']);
 let BUSY = false;
 $('#busy').addEventListener('cancel', e => e.preventDefault());
 function busyOn(txt) { $('#busyTxt').textContent = txt; const b = $('#busy'); if (!b.open) b.showModal(); }
@@ -566,9 +566,9 @@ async function loadAdmin() {
   drawAdmin();
 }
 function drawAdmin() {
-  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['antrean', 'Antrean' + (antreMenunggu() ? ' (' + antreMenunggu() + ')' : '')], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
+  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['antrean', 'Antrean' + (antreMenunggu() ? ' (' + antreMenunggu() + ')' : '')], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['lain', 'Lain'], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
   $('#app').innerHTML = '<div class="tabs">' + tabs.map(t => `<button class="${TAB === t[0] ? 'on' : ''}" onclick="TAB='${t[0]}';drawAdmin()">${t[1]}</button>`).join('') + '<button class="sec" onclick="loadAdmin()">⟳</button><button class="sec" onclick="logout()">Keluar</button></div><div id="tab"></div>';
-  ({ ringkas: tRingkas, kamar: tKamar, antrean: tAntrean, tagihan: tTagihan, konfirmasi: tKonfirmasi, penghuni: tPenghuni, notif: tNotif, keluhan: tKeluhan, biaya: tBiaya, laporan: tLaporan })[TAB]();
+  ({ ringkas: tRingkas, kamar: tKamar, antrean: tAntrean, tagihan: tTagihan, konfirmasi: tKonfirmasi, penghuni: tPenghuni, notif: tNotif, keluhan: tKeluhan, lain: tLain, biaya: tBiaya, laporan: tLaporan })[TAB]();
 }
 const belumPush = () => AD.tenants.filter(t => !t.push_aktif).length;
 const keluhanBaru = () => (AD.keluhan || []).filter(k => k.status === 'Baru').length;
@@ -1127,6 +1127,94 @@ function tBiaya() {
 }
 async function expGo() { if (await safe(() => A('addExpense', { tanggal: $('#xt').value, lokasi_id: $('#xl').value, kategori: $('#xk').value, deskripsi: $('#xd').value, jumlah: $('#xj').value }))) { toast('Tersimpan'); loadAdmin(); } }
 
+/* ---- Pendapatan lain (v26 fase 1): tamu menginap & pelanggaran ---- */
+const tenOpts = sel => AD.tenants.slice().sort((a, b) => (a.lokasi + a.kamar).localeCompare(b.lokasi + b.kamar, 'id', { numeric: true }))
+  .map(t => `<option value="${esc(t.penghuni_id)}" data-h="${t.harga_sewa}" ${t.penghuni_id === sel ? 'selected' : ''}>${esc(t.kamar)} • ${esc(t.lokasi)} — ${esc(t.nama)}</option>`).join('');
+function tamuHit(harga, masuk, malam, orang, step) {
+  let per = 0, first = 0;
+  for (let i = 0; i < malam; i++) {
+    const [y, m] = plusDays(masuk, i).split('-').map(Number);
+    const r = Math.ceil(harga / new Date(Date.UTC(y, m, 0)).getUTCDate() / step - 1e-9) * step;
+    if (!i) first = r; per += r;
+  }
+  return { first, per, total: per * orang };
+}
+function tLain() {
+  const L = AD.lain || {};
+  let h = `<div class="card"><b>Pendapatan lain</b><div class="mut" style="margin:4px 0 8px">Tamu menginap dan denda pelanggaran. Masuk kolom "Pendapatan lain" di Laporan.</div>
+    <div class="actions"><button onclick="tamuDlg()">➕ Tamu menginap</button><button class="sec" onclick="pelDlg()">⚠️ Catat pelanggaran</button></div></div>`;
+  if (!L.siap) h += `<div class="warn mut">Fitur belum siap${L.error ? ' (' + esc(L.error) + ')' : ''}. Pasang Tamu.gs dan Code.gs v26, jalankan setupTamu() sekali, lalu deploy versi baru.</div>`;
+  if (L.siap) {
+    h += '<h3 style="margin:14px 4px 8px">Tamu menginap</h3>';
+    h += (L.tamu || []).map(x => `<div class="card"><div class="row"><b>${esc(x.nama)} <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></b><b>${rp(x.total)}</b></div>
+      <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)} • ${esc(x.mode)}${x.alasan ? ' (' + esc(x.alasan) + ')' : ''}</div>
+      <div class="mut">Tamu: ${esc((x.tamu || []).map(g => g.nama).join(', '))}${x.tagihan ? ' • ' + (x.tagihan.sisa > 0 ? '<span class="badge b-warn">Belum lunas ' + rp(x.tagihan.sisa) + '</span>' : '<span class="badge b-ok">Lunas</span>') : ''}</div></div>`).join('') || '<div class="card mut">Belum ada.</div>';
+    h += '<h3 style="margin:14px 4px 8px">Pelanggaran</h3>';
+    h += (L.pelanggaran || []).map(x => {
+      const ins = !x.insentif ? '' : x.insentif_terpakai > 0 ? `Insentif ${rp(x.insentif)} sudah dipotongkan ke sewa pelapor` : x.denda_tagihan && x.denda_tagihan.sisa <= 0 ? `Insentif ${rp(x.insentif)} akan memotong sewa bulan depan pelapor` : `Insentif ${rp(x.insentif)} cair setelah denda dibayar`;
+      return `<div class="card"><div class="row"><b>${esc(x.terlapor)}</b><b>${rp(x.biaya + x.denda)}</b></div>
+      <div class="mut">${tgl(x.tgl)} • ${esc(x.jenis)}</div><div style="white-space:pre-line;margin:4px 0">${esc(x.uraian)}</div>
+      <div class="mut">Biaya tamu ${rp(x.biaya)} + denda ${rp(x.denda)}${x.pelapor !== '-' ? ' • Pelapor (rahasia): ' + esc(x.pelapor) : ''}</div>${ins ? `<div class="mut">${ins}</div>` : ''}</div>`;
+    }).join('') || '<div class="card mut">Belum ada.</div>';
+  }
+  $('#tab').innerHTML = h;
+}
+function bayarFields() {
+  return `<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input id="lb" type="checkbox" style="width:auto;margin:0" onchange="$('#lbx').style.display=this.checked?'block':'none'"> Sudah dibayar</label>
+    <div id="lbx" style="display:none"><label>Metode</label><select id="lm"><option>Tunai</option><option>Transfer</option></select><label>Tanggal bayar</label><input id="lt" type="date" value="${AD.hari_ini}"></div>`;
+}
+function tamuDlg() {
+  if (!(AD.lain && AD.lain.siap)) return toast('Pasang Tamu.gs dan jalankan setupTamu() dulu');
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Catat tamu menginap</h3>
+    <label>Penghuni (penanggung jawab)</label><select id="tp" onchange="tamuPrev()">${tenOpts('')}</select>
+    <label>Nama tamu (satu nama per baris)</label><textarea id="tn" rows="3" oninput="tamuPrev()"></textarea>
+    <div class="grid"><div><label>Mulai menginap</label><input id="td" type="date" value="${AD.hari_ini}" onchange="tamuPrev()"></div><div><label>Jumlah malam</label><input id="tm" type="number" min="1" value="1" oninput="tamuPrev()"></div></div>
+    <label>Cara hitung</label><select id="tmode" onchange="tamuPrev()"><option value="prorata">Prorata (otomatis, per orang per malam)</option><option value="manual">Manual (isi nominal sendiri)</option></select>
+    <div id="tmx" style="display:none"><label>Nominal total (Rp)</label><input id="tj" type="number" inputmode="numeric" oninput="tamuPrev()"><label>Alasan nominal manual (wajib, tercatat)</label><input id="ta"></div>
+    <div id="tpv" class="ok" style="margin-top:10px"></div>${bayarFields()}
+    <div class="actions"><button onclick="tamuGo()">Simpan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal(); tamuPrev();
+}
+function tamuNames() { return $('#tn').value.split('\n').map(s => s.trim()).filter(Boolean); }
+function tamuPrev() {
+  const o = $('#tp').selectedOptions[0], harga = +(o && o.dataset.h) || 0, n = tamuNames().length, malam = Math.max(1, Math.round(+$('#tm').value || 1)), masuk = $('#td').value;
+  const manual = $('#tmode').value === 'manual'; $('#tmx').style.display = manual ? 'block' : 'none';
+  if (!harga || !masuk) { $('#tpv').textContent = ''; return; }
+  const r = tamuHit(harga, masuk, malam, Math.max(n, 1), AD.lain.cfg.bulat);
+  $('#tpv').innerHTML = `Tarif ${rp(r.first)} per orang per malam (sewa ${rp(harga)} ÷ hari dalam bulan, dibulatkan ke atas ${rp(AD.lain.cfg.bulat)}).<br><b>Prorata: ${Math.max(n, 1)} orang × ${malam} malam = ${rp(r.total)}</b>${manual && +$('#tj').value ? '<br>Yang akan ditagih (manual): <b>' + rp(+$('#tj').value) + '</b>' : ''}`;
+}
+async function tamuGo() {
+  const names = tamuNames(); if (!names.length) return toast('Isi nama tamu');
+  const bayar = $('#lb').checked;
+  const r = await safe(() => A('tamuAdd', { penghuni_id: $('#tp').value, tamu: names.map(n => ({ nama: n, jk: '' })), tgl_masuk: $('#td').value, malam: $('#tm').value, mode: $('#tmode').value, total_manual: $('#tj') ? $('#tj').value : '', alasan: $('#ta') ? $('#ta').value : '', sudah_bayar: bayar, metode: $('#lm').value, tanggal_bayar: $('#lt').value }));
+  if (r) { $('#dlg').close(); toast('Tercatat: ' + rp(r.total)); loadAdmin(); }
+}
+function pelDlg() {
+  if (!(AD.lain && AD.lain.siap)) return toast('Pasang Tamu.gs dan jalankan setupTamu() dulu');
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Catat pelanggaran</h3><div class="mut">Isi setelah laporan Anda verifikasi. Pelapor menerima seluruh denda sebagai potongan sewa bulan depan (cair setelah denda dibayar).</div>
+    <label>Penghuni yang melanggar</label><select id="pt" onchange="pelHit()">${tenOpts('')}</select>
+    <label>Pelapor (opsional, dirahasiakan)</label><select id="pp"><option value="">— tanpa pelapor —</option>${tenOpts('')}</select>
+    <label>Jenis</label><select id="pj">${AD.lain.jenis.map(j => `<option>${esc(j)}</option>`).join('')}</select>
+    <div class="grid"><div><label>Tanggal kejadian</label><input id="pd" type="date" value="${AD.hari_ini}"></div></div>
+    <label>Uraian kejadian</label><textarea id="pu" rows="2" maxlength="1000"></textarea>
+    <div class="grid"><div><label>Biaya tamu (Rp, untuk pengelola)</label><input id="pb" type="number" inputmode="numeric" value="0"></div><div><label>Denda (Rp, untuk pelapor)</label><input id="pn" type="number" inputmode="numeric" value="0"></div></div>
+    <div id="phint" class="mut"></div>${bayarFields()}
+    <div class="actions"><button onclick="pelGo()">Simpan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal(); pelHit();
+}
+function pelHit() {
+  const o = $('#pt').selectedOptions[0], harga = +(o && o.dataset.h) || 0, p = AD.lain.cfg.denda_persen;
+  $('#pn').value = Math.round(harga * p / 100);
+  $('#phint').textContent = harga ? `Usulan denda ${p}% × sewa ${rp(harga)} = ${rp(Math.round(harga * p / 100))}. Biaya tamu hitung manual (mis. tarif per orang per malam × orang × malam), lalu ubah angkanya di sini.` : '';
+}
+async function pelGo() {
+  const bayar = $('#lb').checked;
+  const r = await safe(() => A('pelanggaranAdd', { terlapor_id: $('#pt').value, pelapor_id: $('#pp').value, jenis: $('#pj').value, tgl_kejadian: $('#pd').value, uraian: $('#pu').value, biaya: $('#pb').value, denda: $('#pn').value, sudah_bayar: bayar, metode: $('#lm').value, tanggal_bayar: $('#lt').value }));
+  if (r) { $('#dlg').close(); toast('Tercatat' + (r.insentif ? ' • insentif pelapor ' + rp(r.insentif) : '')); loadAdmin(); }
+}
+
 /* ---- Laporan laba rugi: pilihan basis kas / basis tagihan ---- */
 async function tLaporan() {
   const yr = window.RY || AD.hari_ini.slice(0, 4);
@@ -1139,7 +1227,7 @@ async function tLaporan() {
       <span style="display:flex;gap:6px"><select style="width:auto;margin:0" onchange="window.RB=this.value;tLaporan()"><option value="kas" ${!tagihan ? 'selected' : ''}>Basis kas</option><option value="tagihan" ${tagihan ? 'selected' : ''}>Basis tagihan</option></select>
       <select style="width:auto;margin:0" onchange="window.RY=this.value;tLaporan()">${[0, 1, 2].map(i => +AD.hari_ini.slice(0, 4) - i).map(y => `<option ${String(y) === String(R.tahun) ? 'selected' : ''}>${y}</option>`).join('')}</select></span></div>
     <div class="mut" style="margin-bottom:10px">${tagihan ? 'Basis tagihan: sewa yang sudah dibayar dicatat pada bulan periode tagihannya (sewa Desember yang dibayar November tampil di Desember). Pengeluaran tetap menurut tanggal.' : 'Basis kas: sewa dicatat pada tanggal uang diterima (sewa Desember yang dibayar November tampil di November).'}</div>
-    <div class="grid"><div class="stat"><span class="mut">Pendapatan sewa</span><b>${rp(T.sewa)}</b></div><div class="stat"><span class="mut">Pendapatan denda</span><b>${rp(T.denda)}</b></div>${T.lain ? `<div class="stat"><span class="mut">Pendapatan lain (potongan deposit)</span><b>${rp(T.lain)}</b></div>` : ''}
+    <div class="grid"><div class="stat"><span class="mut">Pendapatan sewa</span><b>${rp(T.sewa)}</b></div><div class="stat"><span class="mut">Pendapatan denda</span><b>${rp(T.denda)}</b></div>${T.lain ? `<div class="stat"><span class="mut">Pendapatan lain (tamu, denda, potongan deposit)</span><b>${rp(T.lain)}</b></div>` : ''}
     <div class="stat"><span class="mut">Pengeluaran</span><b>${rp(T.pengeluaran)}</b></div><div class="stat"><span class="mut">Laba bersih</span><b class="${cls(T.laba)}">${rp(T.laba)}</b></div></div>
     <div class="card" style="margin-top:12px;overflow-x:auto"><table><tr><th>Bulan</th><th>Sewa</th><th>Denda</th><th>Lain</th><th>Biaya</th><th>Laba</th></tr>
     ${R.bulan.map(b => `<tr><td>${MONTHS[b.m - 1]}</td><td>${rp(b.sewa)}</td><td>${rp(b.denda)}</td><td>${rp(b.lain || 0)}</td><td>${rp(b.pengeluaran)}</td><td class="${cls(b.laba)}">${rp(b.laba)}</td></tr>`).join('')}
