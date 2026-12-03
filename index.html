@@ -262,6 +262,7 @@ async function tenantView() {
   h += '</div>';
   h += serahCards(d);
   h += tamuCard(d);
+  h += laporCard(d);
   h += helpCard(d);
   h += '<p class="mut" style="text-align:center">v21</p>';
   $('#app').innerHTML = h;
@@ -322,6 +323,39 @@ async function tamuAjuGo() {
 }
 async function tamuBatal(id) { if (!confirm('Batalkan pengajuan tamu ini?')) return; if (await safe(() => api('cancelTamu', { token: TOKEN, tamu_id: id }))) { toast('Pengajuan dibatalkan'); tenantView(); } }
 
+
+/* ---- Lapor pelanggaran (dashboard penghuni, v28): tampil hanya jika Pengaturan > fitur_lapor_pelanggaran = Ya ---- */
+const LAPOR_ST = { Baru: ['b-warn', 'Sedang diperiksa'], Terbukti: ['b-ok', 'Terbukti'], 'Tidak terbukti': ['b-gray', 'Belum cukup bukti'] };
+const INS_TXT = { menunggu: 'cair setelah denda dibayar pelanggar', cair: 'akan memotong sewa bulan depan', terpakai: 'sudah dipotongkan ke sewa Anda' };
+function laporCard(d) {
+  const T = d.tamu; if (!T || !T.fitur_lapor) return '';
+  let h = `<h3 style="margin:16px 4px 8px">Laporkan pelanggaran</h3><div class="card"><div class="mut">Melihat pelanggaran tata tertib, misalnya tamu menginap yang tidak dilaporkan? Laporkan ke pengelola. Identitas Anda dirahasiakan dari pihak yang dilaporkan. Laporan yang terbukti memberi Anda insentif: potongan sewa bulan depan sebesar denda yang dibayar pelanggar.</div><div class="actions"><button onclick="laporDlg()">⚠️ Laporkan pelanggaran</button></div></div>`;
+  (T.laporan || []).forEach(x => {
+    const bd = LAPOR_ST[x.status] || ['b-gray', x.status];
+    h += `<div class="card"><div class="row"><b>Kamar ${esc(x.kamar)}</b><span class="badge ${bd[0]}">${esc(bd[1])}</span></div><div class="mut">${esc(x.waktu)} • ${esc(x.jenis)}</div>${x.insentif ? `<div class="ok" style="margin:8px 0 0">Insentif ${rp(x.insentif)}: ${INS_TXT[x.insentif_status] || ''}</div>` : ''}</div>`;
+  });
+  return h;
+}
+function laporDlg() {
+  const T = window.TD.tamu, d = $('#dlg');
+  if (!(T.kamar_lokasi || []).length) return toast('Belum ada kamar lain di lokasi Anda yang bisa dilaporkan');
+  d.innerHTML = `<h3 style="margin-top:0">Laporkan pelanggaran</h3>
+    <div class="mut">Identitas Anda dirahasiakan dari pihak yang dilaporkan. Laporan diperiksa pengelola dulu; insentif hanya untuk laporan yang terbukti.</div>
+    <label>Kamar yang dilaporkan</label><select id="lp_k">${T.kamar_lokasi.map(k => `<option value="${esc(k.kamar_id)}">${esc(k.nama)}</option>`).join('')}</select>
+    <label>Jenis pelanggaran</label><select id="lp_j">${(T.jenis_pelanggaran || []).map(j => `<option>${esc(j)}</option>`).join('')}</select>
+    <label>Tanggal kejadian (opsional)</label><input id="lp_d" type="date" max="${T.hari_ini}" value="${T.hari_ini}">
+    <label>Yang Anda lihat</label><textarea id="lp_u" rows="4" maxlength="1000" placeholder="Jelaskan dengan singkat dan jelas: apa, kapan, siapa yang terlihat"></textarea>
+    <label>Foto bukti (opsional)</label><input id="lp_f" type="file" accept="image/*">
+    <div class="actions"><button id="lp_b" onclick="laporGo()">Kirim laporan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function laporGo() {
+  if ($('#lp_u').value.trim().length < 10) return toast('Jelaskan kejadiannya lebih rinci (minimal 10 huruf)');
+  const b = $('#lp_b'); b.disabled = true; b.textContent = 'Mengirim…';
+  const r = await safe(async () => { const f = $('#lp_f').files[0]; return api('submitViolation', { token: TOKEN, kamar_id: $('#lp_k').value, jenis: $('#lp_j').value, tgl_kejadian: $('#lp_d').value, uraian: $('#lp_u').value, foto: f ? { data: await compress(f) } : null }); });
+  b.disabled = false; b.textContent = 'Kirim laporan';
+  if (r) { $('#dlg').close(); toast('Laporan terkirim. Terima kasih sudah peduli'); tenantView(); }
+}
 /* ---- Bonus Aktivasi (backend Bonus.gs; kartu otomatis tersembunyi jika backend belum dipasang atau promo tidak berlaku) ---- */
 const BONUS_BADGE = { 'Belum lengkap': ['b-warn', 'Selesaikan langkah'], 'Lengkap': ['b-blue', 'Terdaftar'], 'Diterapkan': ['b-ok', 'Potongan aktif'], 'Terpenuhi': ['b-ok', 'Diterima ✅'], 'Hangus': ['b-bad', 'Tidak berlaku'], 'Cek manual': ['b-warn', 'Dicek pengelola'], 'Lewat batas': ['b-gray', 'Berakhir'] };
 function bonusHtml(b) {
@@ -604,7 +638,7 @@ async function doLogin() {
 }
 function logout() { localStorage.removeItem('kost_admin'); SES = ''; loginView(); }
 /* Layar proses: semua aksi yang MENULIS data dikunci (modal) sampai selesai, supaya tidak terklik dua kali */
-const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet', 'tamuAdd', 'tamuDecide', 'pelanggaranAdd']);
+const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet', 'tamuAdd', 'tamuDecide', 'pelanggaranAdd', 'pelanggaranDecide']);
 let BUSY = false;
 $('#busy').addEventListener('cancel', e => e.preventDefault());
 function busyOn(txt) { $('#busyTxt').textContent = txt; const b = $('#busy'); if (!b.open) b.showModal(); }
@@ -1197,7 +1231,7 @@ function tamuHit(harga, masuk, malam, orang, step) {
   }
   return { first, per, total: per * orang };
 }
-const lainMenunggu = () => ((AD.lain && AD.lain.tamu) || []).filter(x => x.status === 'Menunggu').length;
+const lainMenunggu = () => ((AD.lain && AD.lain.tamu) || []).filter(x => x.status === 'Menunggu').length + ((AD.lain && AD.lain.pelanggaran) || []).filter(x => x.status === 'Baru').length;
 const TAMU_ST = { Menunggu: 'b-warn', Disetujui: 'b-ok', Ditolak: 'b-bad', Dibatalkan: 'b-gray' };
 const tamuNamaJk = a => (a || []).map(g => esc(g.nama) + (g.jk ? ' (' + g.jk + ')' : '')).join(', ');
 function tLain() {
@@ -1213,15 +1247,24 @@ function tLain() {
         <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)}</div><div class="mut">Tamu: ${tamuNamaJk(x.tamu)}</div>
         <div class="actions"><button class="sm" onclick="tamuDecDlg('${esc(x.tamu_id)}')">Setujui</button><button class="sec sm" onclick="tamuTolakDlg('${esc(x.tamu_id)}')">Tolak</button></div></div>`).join('');
     }
+    const pb = (L.pelanggaran || []).filter(x => x.status === 'Baru');
+    if (pb.length) {
+      h += `<h3 style="margin:14px 4px 8px">Laporan pelanggaran masuk (${pb.length})</h3>`;
+      h += pb.map(x => `<div class="card"><div class="row"><b>${esc(x.terlapor)}</b><span class="badge b-warn">Baru</span></div>
+        <div class="mut">${x.tgl ? tgl(x.tgl) + ' • ' : ''}${esc(x.jenis)}</div><div style="white-space:pre-line;margin:4px 0">${esc(x.uraian)}</div>
+        ${x.foto_url ? `<a href="${esc(x.foto_url)}" target="_blank" rel="noopener">Lihat foto</a>` : ''}
+        <div class="mut">Pelapor (rahasia, jangan disebut ke terlapor): ${esc(x.pelapor)}</div>
+        <div class="actions"><button class="sm" onclick="pelDecDlg('${esc(x.pel_id)}')">Terbukti</button><button class="sec sm" onclick="pelTidakDlg('${esc(x.pel_id)}')">Tidak terbukti</button></div></div>`).join('');
+    }
     h += '<h3 style="margin:14px 4px 8px">Tamu menginap</h3>';
     h += (L.tamu || []).filter(x => x.status !== 'Menunggu').map(x => `<div class="card"><div class="row"><b>${esc(x.nama)} <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></b><span><span class="badge ${TAMU_ST[x.status] || 'b-gray'}">${esc(x.status)}</span> <b>${rp(x.total)}</b></span></div>
       <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)} • ${esc(x.mode)}${x.alasan ? ' (' + esc(x.alasan) + ')' : ''}${x.sumber === 'Penghuni' ? ' • diajukan penghuni' : ''}</div>
       <div class="mut">Tamu: ${tamuNamaJk(x.tamu)}${x.status === 'Ditolak' && x.catatan_admin ? ' • Alasan: ' + esc(x.catatan_admin) : ''}${x.tagihan ? ' • ' + (x.tagihan.sisa > 0 ? '<span class="badge b-warn">Belum lunas ' + rp(x.tagihan.sisa) + '</span>' : '<span class="badge b-ok">Lunas</span>') : ''}</div></div>`).join('') || '<div class="card mut">Belum ada.</div>';
     h += '<h3 style="margin:14px 4px 8px">Pelanggaran</h3>';
-    h += (L.pelanggaran || []).map(x => {
+    h += (L.pelanggaran || []).filter(x => x.status !== 'Baru').map(x => {
       const ins = !x.insentif ? '' : x.insentif_terpakai > 0 ? `Insentif ${rp(x.insentif)} sudah dipotongkan ke sewa pelapor` : x.denda_tagihan && x.denda_tagihan.sisa <= 0 ? `Insentif ${rp(x.insentif)} akan memotong sewa bulan depan pelapor` : `Insentif ${rp(x.insentif)} cair setelah denda dibayar`;
-      return `<div class="card"><div class="row"><b>${esc(x.terlapor)}</b><b>${rp(x.biaya + x.denda)}</b></div>
-      <div class="mut">${tgl(x.tgl)} • ${esc(x.jenis)}</div><div style="white-space:pre-line;margin:4px 0">${esc(x.uraian)}</div>
+      return `<div class="card"><div class="row"><b>${esc(x.terlapor)}</b><span><span class="badge ${x.status === 'Terbukti' ? 'b-ok' : 'b-gray'}">${esc(x.status)}</span> <b>${rp(x.biaya + x.denda)}</b></span></div>
+      <div class="mut">${x.tgl ? tgl(x.tgl) + ' • ' : ''}${esc(x.jenis)}</div><div style="white-space:pre-line;margin:4px 0">${esc(x.uraian)}</div>
       <div class="mut">Biaya tamu ${rp(x.biaya)} + denda ${rp(x.denda)}${x.pelapor !== '-' ? ' • Pelapor (rahasia): ' + esc(x.pelapor) : ''}</div>${ins ? `<div class="mut">${ins}</div>` : ''}</div>`;
     }).join('') || '<div class="card mut">Belum ada.</div>';
   }
@@ -1307,6 +1350,33 @@ async function pelGo() {
   const r = await safe(() => A('pelanggaranAdd', { terlapor_id: $('#pt').value, pelapor_id: $('#pp').value, jenis: $('#pj').value, tgl_kejadian: $('#pd').value, uraian: $('#pu').value, biaya: $('#pb').value, denda: $('#pn').value, sudah_bayar: bayar, metode: $('#lm').value, tanggal_bayar: $('#lt').value }));
   if (r) { $('#dlg').close(); toast('Tercatat' + (r.insentif ? ' • insentif pelapor ' + rp(r.insentif) : '')); loadAdmin(); }
 }
+
+function pelDecDlg(id) {
+  const x = (AD.lain.pelanggaran || []).find(v => v.pel_id === id); if (!x) return;
+  const d = $('#dlg'), p = AD.lain.cfg.denda_persen, usul = Math.round((x.harga_sewa || 0) * p / 100);
+  d.innerHTML = `<h3 style="margin-top:0">Laporan terbukti</h3><div><b>${esc(x.terlapor)}</b></div><div class="mut">${esc(x.jenis)}${x.tgl ? ' • ' + tgl(x.tgl) : ''}</div>
+    <div class="ok" style="margin-top:8px">Pelapor menerima <b>seluruh denda</b> sebagai insentif potongan sewa bulan depan (cair setelah denda dibayar). Biaya tamu untuk pengelola. Nama pelapor tidak tampil ke terlapor.</div>
+    <div class="grid"><div><label>Biaya tamu (Rp)</label><input id="dp_b" type="number" inputmode="numeric" value="0"></div><div><label>Denda (Rp)</label><input id="dp_n" type="number" inputmode="numeric" value="${usul}"></div></div>
+    <div class="mut">Usulan denda ${p}% × sewa ${rp(x.harga_sewa || 0)} = ${rp(usul)}. Biaya tamu hitung manual (tarif per orang per malam × orang × malam), kosongkan 0 bila tidak ada.</div>
+    <label>Tanggal acuan tagihan</label><input id="dp_d" type="date" value="${x.tgl || AD.hari_ini}">
+    <label>Keterangan untuk terlapor (opsional, jangan memuat identitas pelapor)</label><input id="dp_k" maxlength="120">
+    <label>Catatan internal (opsional)</label><input id="dp_c" maxlength="300">${bayarFields()}
+    <div class="actions"><button onclick="pelDecGo('${esc(id)}')">Simpan keputusan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function pelDecGo(id) {
+  const r = await safe(() => A('pelanggaranDecide', { pel_id: id, keputusan: 'terbukti', biaya: $('#dp_b').value, denda: $('#dp_n').value, tgl_mulai: $('#dp_d').value, detail: $('#dp_k').value, catatan: $('#dp_c').value, sudah_bayar: $('#lb').checked, metode: $('#lm').value, tanggal_bayar: $('#lt').value }));
+  if (r) { $('#dlg').close(); toast('Tercatat' + (r.insentif ? ' • insentif pelapor ' + rp(r.insentif) : '')); loadAdmin(); }
+}
+function pelTidakDlg(id) {
+  const x = (AD.lain.pelanggaran || []).find(v => v.pel_id === id); if (!x) return;
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Laporan tidak terbukti</h3><div class="mut">${esc(x.terlapor)} • ${esc(x.jenis)}<br>Kalau ini laporan ganda dari kejadian yang sudah diproses, pilih ini dan tulis catatan "ganda".</div>
+    <label>Catatan internal (opsional)</label><input id="tc" maxlength="300">
+    <div class="actions"><button onclick="pelTidakGo('${esc(id)}')">Simpan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function pelTidakGo(id) { if (await safe(() => A('pelanggaranDecide', { pel_id: id, keputusan: 'tidak', catatan: $('#tc').value }))) { $('#dlg').close(); toast('Tersimpan'); loadAdmin(); } }
 
 /* ---- Laporan laba rugi: pilihan basis kas / basis tagihan ---- */
 async function tLaporan() {
