@@ -105,7 +105,10 @@ async function safe(fn) { try { return await fn(); } catch (e) { toast(e.message
 
 function badge(b) {
   if (b.sisa <= 0) return '<span class="badge b-ok">Lunas</span>';
-  if (b.selisih_hari < 0) return '<span class="badge b-bad">Terlambat ' + b.terlambat_hari + ' hari</span>';
+  if (b.selisih_hari < 0) {
+    if (String(b.jenis).indexOf('Sewa') === 0 && b.terlambat_hari <= (b.tenggang || 0)) return '<span class="badge b-warn">Masa tenggang ' + b.terlambat_hari + '/' + b.tenggang + '</span>';
+    return '<span class="badge b-bad">Terlambat ' + b.terlambat_hari + ' hari</span>';
+  }
   if (b.status === 'Sebagian') return '<span class="badge b-warn">Sebagian</span>';
   return '<span class="badge b-gray">Belum bayar</span>';
 }
@@ -113,6 +116,7 @@ function dueText(b) {
   if (b.sisa <= 0) return '';
   if (b.selisih_hari > 0) return 'Jatuh tempo ' + tgl(b.jatuh_tempo) + ' (' + b.selisih_hari + ' hari lagi)';
   if (b.selisih_hari === 0) return 'Jatuh tempo hari ini';
+  if (String(b.jenis).indexOf('Sewa') === 0 && b.terlambat_hari <= (b.tenggang || 0)) return 'Jatuh tempo ' + tgl(b.jatuh_tempo) + ' • masa tenggang sampai ' + tgl(plusDays(b.jatuh_tempo, b.tenggang)) + ', denda dihitung setelahnya';
   return 'Jatuh tempo ' + tgl(b.jatuh_tempo);
 }
 function periodeLabel(p) { const m = /^(\d{4})-(\d{2})/.exec(p); if (m) return MONTHS[+m[2] - 1] + ' ' + m[1]; const d = new Date(p); return isNaN(d) ? String(p) : MONTHS[d.getMonth()] + ' ' + d.getFullYear(); }
@@ -257,12 +261,66 @@ async function tenantView() {
   h += d.payments.length ? '<table>' + d.payments.map(p => `<tr><td>${tgl(p.tanggal)} • ${esc(p.metode)}</td><td>${rp(p.jumlah)}</td><td>${p.status === 'Dikonfirmasi' ? '✅' : p.status === 'Ditolak' ? '❌' : '⏳'}</td></tr>`).join('') + '</table><div class="mut">⏳ menunggu konfirmasi pengelola</div>' : '<span class="mut">Belum ada pembayaran.</span>';
   h += '</div>';
   h += serahCards(d);
+  h += tamuCard(d);
   h += helpCard(d);
   h += '<p class="mut" style="text-align:center">v21</p>';
   $('#app').innerHTML = h;
   initPush(d);
   bonusLoad();
 }
+
+/* ---- Tamu menginap (dashboard penghuni, v27): kartu tampil hanya jika Pengaturan > fitur_tamu_penghuni = Ya ---- */
+const TAMU_BADGE = { Menunggu: ['b-warn', 'Menunggu persetujuan'], Disetujui: ['b-ok', 'Disetujui'], Ditolak: ['b-bad', 'Ditolak'], Dibatalkan: ['b-gray', 'Dibatalkan'] };
+function tamuCard(d) {
+  const T = d.tamu; if (!T || !T.fitur_tamu) return '';
+  const tarif = tamuHit(T.harga_sewa, T.hari_ini, 1, 1, T.bulat).first;
+  let h = `<h3 style="margin:16px 4px 8px">Tamu menginap</h3><div class="card"><div class="mut">Tamu yang menginap wajib dilaporkan dan dibayar di muka. Biaya ${rp(tarif)} per orang per malam${T.hanya_p ? '. Di lokasi ini tamu yang menginap hanya boleh perempuan' : ''}.</div><div class="actions"><button onclick="tamuAjuDlg()">➕ Ajukan tamu menginap</button></div></div>`;
+  (T.permintaan || []).forEach(x => {
+    const bd = TAMU_BADGE[x.status] || ['b-gray', x.status], b = x.tagihan;
+    h += `<div class="card"><div class="row"><b>${tgl(x.tgl_masuk)} • ${x.malam} malam</b><span class="badge ${bd[0]}">${esc(bd[1])}</span></div>
+      <div class="mut">${esc((x.tamu || []).map(g => g.nama).join(', '))} • ${x.jumlah_orang} orang • ${rp(x.total)}</div>
+      ${x.status === 'Disetujui' && b ? (b.sisa > 0 ? `<div class="ok" style="margin:8px 0 0">Tagihan ${rp(b.sisa)} harus dibayar sebelum tamu menginap (${tgl(b.jatuh_tempo)}). Lihat di daftar Tagihan di atas.</div>` : '<div class="mut" style="margin-top:6px">Lunas ✅</div>') : ''}
+      ${x.status === 'Ditolak' && x.alasan_tolak ? `<div class="mut" style="margin-top:6px">Alasan: ${esc(x.alasan_tolak)}</div>` : ''}
+      ${x.status === 'Menunggu' ? `<div class="actions"><button class="sec sm" onclick="tamuBatal('${esc(x.tamu_id)}')">Batalkan pengajuan</button></div>` : ''}</div>`;
+  });
+  return h;
+}
+function tamuAjuDlg() {
+  const T = window.TD.tamu, d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Ajukan tamu menginap</h3>
+    <div class="grid"><div><label>Mulai menginap</label><input id="au_d" type="date" min="${T.hari_ini}" value="${T.hari_ini}" onchange="tamuAjuPrev()"></div><div><label>Jumlah malam</label><input id="au_m" type="number" min="1" value="1" oninput="tamuAjuPrev()"></div></div>
+    <label>Tamu</label><div id="au_t"></div>
+    <div class="actions" style="margin:6px 0"><button class="sec sm" onclick="tamuAjuTambah()">+ Tambah tamu</button></div>
+    <div id="au_pv" class="ok"></div>
+    <div class="mut" style="margin-top:6px">Setelah disetujui pengelola, tagihan muncul di dashboard dan dibayar sebelum tamu menginap.${T.hanya_p ? ' Di lokasi ini tamu yang menginap hanya boleh perempuan.' : ''}</div>
+    <div class="actions"><button id="au_b" onclick="tamuAjuGo()">Kirim pengajuan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal(); window.AU_N = 0; tamuAjuTambah();
+}
+function tamuAjuTambah() {
+  if (window.AU_N >= 10) return toast('Maksimal 10 tamu per pengajuan');
+  window.AU_N++;
+  const w = document.createElement('div');
+  w.className = 'row'; w.style.cssText = 'gap:6px;margin-bottom:6px';
+  w.innerHTML = '<input class="au_n" placeholder="Nama tamu" maxlength="60" oninput="tamuAjuPrev()" style="margin:0;flex:1"><select class="au_j" style="margin:0;width:auto" onchange="tamuAjuPrev()"><option value="P">Perempuan</option><option value="L">Laki-laki</option></select>';
+  $('#au_t').appendChild(w); tamuAjuPrev();
+}
+function tamuAjuRead() { return [...document.querySelectorAll('#au_t > div')].map(w => ({ nama: w.querySelector('.au_n').value.trim(), jk: w.querySelector('.au_j').value })); }
+function tamuAjuPrev() {
+  const T = window.TD.tamu, g = tamuAjuRead().filter(x => x.nama), malam = Math.max(1, Math.round(+$('#au_m').value || 1)), masuk = $('#au_d').value;
+  if (!masuk) { $('#au_pv').textContent = ''; return; }
+  const n = Math.max(g.length, 1), r = tamuHit(T.harga_sewa, masuk, malam, n, T.bulat);
+  $('#au_pv').innerHTML = `Biaya per orang ${rp(r.per)} × ${n} orang = <b>${rp(r.total)}</b> (dibayar di muka)`;
+}
+async function tamuAjuGo() {
+  const T = window.TD.tamu, g = tamuAjuRead().filter(x => x.nama);
+  if (!g.length) return toast('Isi nama tamu');
+  if (T.hanya_p && g.some(x => x.jk === 'L')) return toast('Di lokasi ini tamu yang menginap hanya boleh perempuan');
+  const b = $('#au_b'); b.disabled = true; b.textContent = 'Mengirim…';
+  const r = await safe(() => api('submitTamu', { token: TOKEN, tamu: g, tgl_masuk: $('#au_d').value, malam: $('#au_m').value }));
+  b.disabled = false; b.textContent = 'Kirim pengajuan';
+  if (r) { $('#dlg').close(); toast('Pengajuan terkirim. Menunggu persetujuan pengelola'); tenantView(); }
+}
+async function tamuBatal(id) { if (!confirm('Batalkan pengajuan tamu ini?')) return; if (await safe(() => api('cancelTamu', { token: TOKEN, tamu_id: id }))) { toast('Pengajuan dibatalkan'); tenantView(); } }
 
 /* ---- Bonus Aktivasi (backend Bonus.gs; kartu otomatis tersembunyi jika backend belum dipasang atau promo tidak berlaku) ---- */
 const BONUS_BADGE = { 'Belum lengkap': ['b-warn', 'Selesaikan langkah'], 'Lengkap': ['b-blue', 'Terdaftar'], 'Diterapkan': ['b-ok', 'Potongan aktif'], 'Terpenuhi': ['b-ok', 'Diterima ✅'], 'Hangus': ['b-bad', 'Tidak berlaku'], 'Cek manual': ['b-warn', 'Dicek pengelola'], 'Lewat batas': ['b-gray', 'Berakhir'] };
@@ -546,7 +604,7 @@ async function doLogin() {
 }
 function logout() { localStorage.removeItem('kost_admin'); SES = ''; loginView(); }
 /* Layar proses: semua aksi yang MENULIS data dikunci (modal) sampai selesai, supaya tidak terklik dua kali */
-const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet', 'tamuAdd', 'pelanggaranAdd']);
+const WRITES = new Set(['confirmPayment', 'recordCash', 'waiveFine', 'addTenant', 'moveOut', 'addExpense', 'setRoom', 'planMoveOut', 'runDaily', 'testPush', 'syncPush', 'updateKeluhan', 'handoverIn', 'handoverOut', 'refundDone', 'ackHandover', 'queueAdd', 'queueTawari', 'queueBook', 'queueSet', 'tamuAdd', 'tamuDecide', 'pelanggaranAdd']);
 let BUSY = false;
 $('#busy').addEventListener('cancel', e => e.preventDefault());
 function busyOn(txt) { $('#busyTxt').textContent = txt; const b = $('#busy'); if (!b.open) b.showModal(); }
@@ -566,7 +624,7 @@ async function loadAdmin() {
   drawAdmin();
 }
 function drawAdmin() {
-  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['antrean', 'Antrean' + (antreMenunggu() ? ' (' + antreMenunggu() + ')' : '')], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['lain', 'Lain'], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
+  const tabs = [['ringkas', 'Ringkasan'], ['kamar', 'Kamar'], ['antrean', 'Antrean' + (antreMenunggu() ? ' (' + antreMenunggu() + ')' : '')], ['tagihan', 'Tagihan'], ['konfirmasi', 'Konfirmasi' + (AD.pending.length ? ' (' + AD.pending.length + ')' : '')], ['penghuni', 'Penghuni'], ['notif', 'Notifikasi' + (belumPush() ? ' (' + belumPush() + ')' : '')], ['keluhan', 'Keluhan' + (keluhanBaru() ? ' (' + keluhanBaru() + ')' : '')], ['lain', 'Lain' + (lainMenunggu() ? ' (' + lainMenunggu() + ')' : '')], ['biaya', 'Pengeluaran'], ['laporan', 'Laporan']];
   $('#app').innerHTML = '<div class="tabs">' + tabs.map(t => `<button class="${TAB === t[0] ? 'on' : ''}" onclick="TAB='${t[0]}';drawAdmin()">${t[1]}</button>`).join('') + '<button class="sec" onclick="loadAdmin()">⟳</button><button class="sec" onclick="logout()">Keluar</button></div><div id="tab"></div>';
   ({ ringkas: tRingkas, kamar: tKamar, antrean: tAntrean, tagihan: tTagihan, konfirmasi: tKonfirmasi, penghuni: tPenghuni, notif: tNotif, keluhan: tKeluhan, lain: tLain, biaya: tBiaya, laporan: tLaporan })[TAB]();
 }
@@ -1139,16 +1197,26 @@ function tamuHit(harga, masuk, malam, orang, step) {
   }
   return { first, per, total: per * orang };
 }
+const lainMenunggu = () => ((AD.lain && AD.lain.tamu) || []).filter(x => x.status === 'Menunggu').length;
+const TAMU_ST = { Menunggu: 'b-warn', Disetujui: 'b-ok', Ditolak: 'b-bad', Dibatalkan: 'b-gray' };
+const tamuNamaJk = a => (a || []).map(g => esc(g.nama) + (g.jk ? ' (' + g.jk + ')' : '')).join(', ');
 function tLain() {
   const L = AD.lain || {};
   let h = `<div class="card"><b>Pendapatan lain</b><div class="mut" style="margin:4px 0 8px">Tamu menginap dan denda pelanggaran. Masuk kolom "Pendapatan lain" di Laporan.</div>
     <div class="actions"><button onclick="tamuDlg()">➕ Tamu menginap</button><button class="sec" onclick="pelDlg()">⚠️ Catat pelanggaran</button></div></div>`;
-  if (!L.siap) h += `<div class="warn mut">Fitur belum siap${L.error ? ' (' + esc(L.error) + ')' : ''}. Pasang Tamu.gs dan Code.gs v26, jalankan setupTamu() sekali, lalu deploy versi baru.</div>`;
+  if (!L.siap) h += `<div class="warn mut">Fitur belum siap${L.error ? ' (' + esc(L.error) + ')' : ''}. Pasang Tamu.gs dan Code.gs terbaru, jalankan setupTamu() sekali, lalu deploy versi baru.</div>`;
   if (L.siap) {
+    const mn = (L.tamu || []).filter(x => x.status === 'Menunggu');
+    if (mn.length) {
+      h += `<h3 style="margin:14px 4px 8px">Menunggu persetujuan (${mn.length})</h3>`;
+      h += mn.map(x => `<div class="card"><div class="row"><b>${esc(x.nama)} <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></b><b>${rp(x.total)}</b></div>
+        <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)}</div><div class="mut">Tamu: ${tamuNamaJk(x.tamu)}</div>
+        <div class="actions"><button class="sm" onclick="tamuDecDlg('${esc(x.tamu_id)}')">Setujui</button><button class="sec sm" onclick="tamuTolakDlg('${esc(x.tamu_id)}')">Tolak</button></div></div>`).join('');
+    }
     h += '<h3 style="margin:14px 4px 8px">Tamu menginap</h3>';
-    h += (L.tamu || []).map(x => `<div class="card"><div class="row"><b>${esc(x.nama)} <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></b><b>${rp(x.total)}</b></div>
-      <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)} • ${esc(x.mode)}${x.alasan ? ' (' + esc(x.alasan) + ')' : ''}</div>
-      <div class="mut">Tamu: ${esc((x.tamu || []).map(g => g.nama).join(', '))}${x.tagihan ? ' • ' + (x.tagihan.sisa > 0 ? '<span class="badge b-warn">Belum lunas ' + rp(x.tagihan.sisa) + '</span>' : '<span class="badge b-ok">Lunas</span>') : ''}</div></div>`).join('') || '<div class="card mut">Belum ada.</div>';
+    h += (L.tamu || []).filter(x => x.status !== 'Menunggu').map(x => `<div class="card"><div class="row"><b>${esc(x.nama)} <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></b><span><span class="badge ${TAMU_ST[x.status] || 'b-gray'}">${esc(x.status)}</span> <b>${rp(x.total)}</b></span></div>
+      <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)} • ${esc(x.mode)}${x.alasan ? ' (' + esc(x.alasan) + ')' : ''}${x.sumber === 'Penghuni' ? ' • diajukan penghuni' : ''}</div>
+      <div class="mut">Tamu: ${tamuNamaJk(x.tamu)}${x.status === 'Ditolak' && x.catatan_admin ? ' • Alasan: ' + esc(x.catatan_admin) : ''}${x.tagihan ? ' • ' + (x.tagihan.sisa > 0 ? '<span class="badge b-warn">Belum lunas ' + rp(x.tagihan.sisa) + '</span>' : '<span class="badge b-ok">Lunas</span>') : ''}</div></div>`).join('') || '<div class="card mut">Belum ada.</div>';
     h += '<h3 style="margin:14px 4px 8px">Pelanggaran</h3>';
     h += (L.pelanggaran || []).map(x => {
       const ins = !x.insentif ? '' : x.insentif_terpakai > 0 ? `Insentif ${rp(x.insentif)} sudah dipotongkan ke sewa pelapor` : x.denda_tagihan && x.denda_tagihan.sisa <= 0 ? `Insentif ${rp(x.insentif)} akan memotong sewa bulan depan pelapor` : `Insentif ${rp(x.insentif)} cair setelah denda dibayar`;
@@ -1159,6 +1227,31 @@ function tLain() {
   }
   $('#tab').innerHTML = h;
 }
+function tamuDecDlg(id) {
+  const x = (AD.lain.tamu || []).find(v => v.tamu_id === id); if (!x) return;
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Setujui tamu menginap</h3><div><b>${esc(x.nama)}</b> <span class="mut">• ${esc(x.kamar)} ${esc(x.lokasi)}</span></div>
+    <div class="mut">${x.jumlah_orang} orang × ${x.malam} malam • mulai ${tgl(x.tgl_masuk)}<br>Tamu: ${tamuNamaJk(x.tamu)}</div>
+    <div class="ok" style="margin-top:8px">Tagihan prorata: <b>${rp(x.total)}</b> (dibayar di muka, jatuh tempo saat mulai menginap)</div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input id="dm" type="checkbox" style="width:auto;margin:0" onchange="$('#dmx').style.display=this.checked?'block':'none'"> Ubah nominal (manual)</label>
+    <div id="dmx" style="display:none"><label>Nominal total (Rp)</label><input id="dj" type="number" inputmode="numeric" value="${x.total}"><label>Alasan (wajib, tercatat)</label><input id="da"></div>
+    <div class="actions"><button onclick="tamuDecGo('${esc(id)}')">Setujui &amp; terbitkan tagihan</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function tamuDecGo(id) {
+  const man = $('#dm').checked;
+  const r = await safe(() => A('tamuDecide', { tamu_id: id, setuju: true, total_manual: man ? $('#dj').value : '', alasan: man ? $('#da').value : '' }));
+  if (r) { $('#dlg').close(); toast('Disetujui, tagihan ' + rp(r.total) + ' terbit'); loadAdmin(); }
+}
+function tamuTolakDlg(id) {
+  const x = (AD.lain.tamu || []).find(v => v.tamu_id === id); if (!x) return;
+  const d = $('#dlg');
+  d.innerHTML = `<h3 style="margin-top:0">Tolak pengajuan</h3><div class="mut">${esc(x.nama)} • ${x.jumlah_orang} orang × ${x.malam} malam</div>
+    <label>Alasan (ditampilkan ke penghuni, opsional)</label><input id="ta2" maxlength="200">
+    <div class="actions"><button onclick="tamuTolakGo('${esc(id)}')">Tolak</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
+  d.showModal();
+}
+async function tamuTolakGo(id) { if (await safe(() => A('tamuDecide', { tamu_id: id, setuju: false, alasan: $('#ta2').value }))) { $('#dlg').close(); toast('Pengajuan ditolak'); loadAdmin(); } }
 function bayarFields() {
   return `<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input id="lb" type="checkbox" style="width:auto;margin:0" onchange="$('#lbx').style.display=this.checked?'block':'none'"> Sudah dibayar</label>
     <div id="lbx" style="display:none"><label>Metode</label><select id="lm"><option>Tunai</option><option>Transfer</option></select><label>Tanggal bayar</label><input id="lt" type="date" value="${AD.hari_ini}"></div>`;
