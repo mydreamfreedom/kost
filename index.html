@@ -1097,7 +1097,7 @@ function tNotif() {
 }
 function copyLink(u) { navigator.clipboard.writeText(u).then(() => toast('Link disalin'), () => prompt('Salin link:', u)); }
 /* ---- Admin: serah terima & deposit ---- */
-function tenantById(id) { return AD.tenants.find(x => x.penghuni_id === id); }
+function tenantById(id) { return AD.tenants.find(x => x.penghuni_id === id) || (AD.keluar || []).find(x => x.penghuni_id === id); }
 function clForm(prefix) {
   return `<div style="max-height:34vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px">${(AD.serah_item || []).map((it, i) => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><div class="row"><span>${esc(it)}</span><select id="${prefix}k${i}" style="width:auto;margin:0" onchange="$('#${prefix}c${i}').style.display=this.value==='Baik'?'none':'block'"><option>Baik</option><option>Ada catatan</option></select></div><input id="${prefix}c${i}" maxlength="200" placeholder="Jelaskan kondisinya" style="display:none"></div>`).join('')}</div>`;
 }
@@ -1135,6 +1135,7 @@ function serahOutDlg(id) {
     <div id="sop">${[0, 1, 2].map(i => `<div class="row" style="gap:6px"><input id="sa${i}" placeholder="Alasan" maxlength="120" style="margin:0"><input id="sj${i}" type="number" inputmode="numeric" placeholder="Rp" style="margin:0;width:110px" oninput="soHitung()"></div>`).join('')}</div>
     <label style="display:flex;gap:6px;align-items:center"><input id="soh" type="checkbox" style="width:auto;margin:0" onchange="$('#sohw').style.display=this.checked?'block':'none';soHitung()"> Pelanggaran berat (deposit hangus)</label>
     <input id="sohw" maxlength="200" placeholder="Alasan pelanggaran berat" style="display:none">
+    ${tutupHtml(t)}
     <label>Catatan (opsional)</label><input id="soc" maxlength="300">
     <div class="ok" id="soh2" style="margin-top:10px"></div>
     <div class="actions"><button onclick="serahOutGo()">Simpan rincian</button><button class="sec" onclick="$('#dlg').close()">Batal</button></div>`;
@@ -1161,7 +1162,7 @@ async function serahOutGo() {
   const x = soData(), id = window.SO.id;
   if (x.t.lokasi_token && $('#sot').value === '') return toast('Isi saldo token akhir');
   if (!confirm('Simpan rincian penyelesaian? Sisa dikembalikan ' + rp(x.sisa) + '. Penghuni akan menerima notifikasi.')) return;
-  const r = await safe(async () => A('handoverOut', { penghuni_id: id, checklist: clRead('so'), foto: await fotosRead('sof'), saldo_token: x.t.lokasi_token ? $('#sot').value : '', token_abaikan: x.t.lokasi_token ? $('#soa').checked : false, potongan: x.potongan, hangus: x.hangus, hangus_alasan: $('#sohw').value, catatan: $('#soc').value }));
+  const r = await safe(async () => A('handoverOut', { penghuni_id: id, checklist: clRead('so'), foto: await fotosRead('sof'), saldo_token: x.t.lokasi_token ? $('#sot').value : '', token_abaikan: x.t.lokasi_token ? $('#soa').checked : false, potongan: x.potongan, hangus: x.hangus, hangus_alasan: $('#sohw').value, catatan: $('#soc').value, tutup_tagihan: !!($('#sotg') && $('#sotg').checked) }));
   if (r) { $('#dlg').close(); toast('Rincian tersimpan. Setelah sisa dikembalikan, tandai selesai.'); loadAdmin(); }
 }
 async function serahRiwayat(id) {
@@ -1400,6 +1401,34 @@ async function tLaporan() {
     <div class="card"><b>Pengeluaran per kategori</b><table>${R.kategori.map(k => `<tr><td>${esc(k.nama)}</td><td>${rp(k.jumlah)}</td></tr>`).join('') || '<tr><td class="mut">Belum ada.</td></tr>'}</table></div>
     <p class="mut">Deposit diterima tahun ini: ${rp(T.deposit)} (kewajiban, bukan pendapatan, tidak masuk laba).</p>`;
 }
+
+/* ---- v29: penghuni yang sudah keluar tetapi deposit belum selesai (tempel tepat di atas baris start(); paling bawah) ---- */
+function keluarSection() {
+  const L = AD.keluar || [];
+  if (!L.length) return '';
+  let h = `<h3 style="margin:18px 4px 8px">Sudah keluar, deposit belum selesai (${L.length})</h3>`;
+  L.forEach(t => {
+    const dp = t.dep, id = esc(t.penghuni_id);
+    h += `<div class="card" style="border-color:#fcd34d"><div class="row"><b>${esc(t.nama)}</b><span class="badge ${dp ? 'b-warn' : 'b-bad'}">${dp ? 'Menunggu pengembalian' : 'Belum diproses'}</span></div>
+      <div class="mut">${esc(t.kamar)} • ${esc(t.lokasi)} • keluar ${tgl(t.tanggal_keluar)} • deposit ${rp(t.deposit_dibayar)}</div>
+      ${dp ? `<table style="margin-top:8px"><tr><td>Deposit dibayar</td><td>${rp(dp.deposit_dibayar)}</td></tr>${(dp.rincian || []).map(i => `<tr><td class="neg">− ${esc(i.alasan)}</td><td class="neg">${rp(i.jumlah)}</td></tr>`).join('')}${dp.hangus ? `<tr><td class="neg">Deposit hangus</td><td class="neg">${rp(dp.deposit_dibayar)}</td></tr>` : ''}<tr><td><b>Harus dikembalikan</b></td><td><b>${rp(dp.sisa_kembali)}</b></td></tr></table>` : '<div class="mut" style="margin-top:6px">Belum ada serah terima keluar dan rincian deposit.</div>'}
+      <div class="actions">${dp ? `<button class="sm" onclick="keluarRefund('${id}')">Tandai dikembalikan</button>` : ''}<button class="sm ${dp ? 'sec' : ''}" onclick="serahOutDlg('${id}')">${dp ? 'Ubah rincian' : 'Serah terima keluar & deposit'}</button><button class="sm sec" onclick="serahRiwayat('${id}')">Riwayat</button></div></div>`;
+  });
+  return h;
+}
+async function keluarRefund(id) {
+  const t = tenantById(id); if (!t || !t.dep) return;
+  if (!confirm('Uang ' + rp(t.dep.sisa_kembali) + ' sudah diserahkan ke ' + t.nama + '? Tanggal dicatat otomatis hari ini.')) return;
+  if (await safe(() => A('refundDone', { penghuni_id: id }))) { toast('Deposit ditandai selesai'); loadAdmin(); }
+}
+function tutupHtml(t) {
+  const open = (AD.bills || []).filter(b => b.penghuni_id === t.penghuni_id && b.jenis !== 'Deposit' && b.sisa > 0);
+  if (!open.length) return '';
+  const daftar = open.map(b => esc(b.jenis + ' ' + periodeLabel(b.periode)) + ' ' + rp(b.sisa)).join(', ');
+  return `<label style="display:flex;gap:8px;align-items:flex-start;color:var(--ink);margin-top:10px"><input id="sotg" type="checkbox" style="width:auto;margin:3px 0 0"><span>Tutup tagihan belum lunas: ${daftar}. Centang jika sudah diganti potongan deposit di atas. Tagihan keluar dari tunggakan dan denda berhenti.</span></label>`;
+}
+const tPenghuniAsli = tPenghuni;
+tPenghuni = function () { tPenghuniAsli(); const h = keluarSection(); if (h) $('#tab').insertAdjacentHTML('beforeend', h); };
 
 start();
 </script>
