@@ -50,7 +50,7 @@ a.btn{display:block;text-align:center;text-decoration:none;padding:13px;margin-t
 <main id="app"><div class="card">Memuat…</div></main>
 <div id="toast"></div>
 <script>
-/* daftar.html v1 */
+/* daftar.html v2 */
 const API_URL = 'https://script.google.com/macros/s/AKfycbwGbqYdK0ituuhmp7RyhOHtuAUE_AMBLfFx6jP10a5Lodi6i501styh0AWw0fvNwEu6/exec';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -169,8 +169,12 @@ const tglID = s => { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : 
 const STATUS = {
   Baru: ['b-warn', 'Menunggu penempatan kamar', 'Data Anda sudah kami terima. Pengelola akan memeriksa dan menentukan kamar serta deposit.'],
   Ditolak: ['b-bad', 'Tidak dapat diproses', 'Silakan hubungi pengelola.'],
-  Batal: ['b-gray', 'Dibatalkan', 'Pendaftaran ini sudah dibatalkan.']
+  Batal: ['b-gray', 'Dibatalkan', 'Pendaftaran ini sudah dibatalkan.'],
+  Ditagih: ['b-blue', 'Tagihan sudah terbit', 'Pendaftaran Anda disetujui. Buka dashboard untuk melihat tagihan dan membayar.'],
+  Aktif: ['b-ok', 'Pembayaran diterima', 'Terima kasih, pembayaran sudah kami terima. Selamat bergabung!'],
+  Kedaluwarsa: ['b-gray', 'Waktu pembayaran habis', 'Tagihan tidak dibayar tepat waktu sehingga kamar dilepas. Hubungi pengelola jika masih berminat.']
 };
+const batasId = s => { const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/.exec(s || ''); return m ? tglID(m[1]) + ' pukul ' + m[2] : ''; };
 async function statusView(token) {
   const d = await api('daftarStatus', { token });
   $('#hTitle').textContent = d.nama_usaha || 'Kost'; $('#hSub').textContent = 'Status pendaftaran';
@@ -180,7 +184,8 @@ async function statusView(token) {
   const pesan = `Halo, saya ${d.nama} sudah mengisi pendaftaran untuk ${d.lokasi}, rencana masuk ${tglID(d.tanggal_masuk)}.\nStatus saya: ${link}`;
   $('#app').innerHTML = `<div class="card"><span class="badge ${s[0]}">${esc(s[1])}</span>
     <h3 style="margin:10px 0 4px">${esc(d.nama)}</h3><div class="mut">${esc(d.lokasi)} • rencana masuk ${esc(tglID(d.tanggal_masuk))}</div>
-    <p>${esc(s[2])}</p>
+    <p>${esc(s[2])}</p>${d.status === 'Ditagih' && d.batas ? `<div class="warn">Bayar paling lambat <b>${esc(batasId(d.batas))}</b>.</div>` : ''}
+    ${d.status === 'Ditagih' || d.status === 'Aktif' ? `<a class="btn" href="./?t=${encodeURIComponent(new URLSearchParams(location.search).get('t'))}">${d.status === 'Ditagih' ? '💳 Buka dashboard dan bayar' : 'Buka dashboard'}</a>` : ''}
     ${d.status === 'Baru' ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(pesan)}">💬 Konfirmasi via WhatsApp</a>
     <p class="mut">Ketuk tombol di atas supaya pengelola segera memproses, dan link halaman ini tersimpan di chat Anda.</p>` : ''}</div>`;
 }
