@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0f766e">
+<title>Pendaftaran Penghuni</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1f2937;--mut:#6b7280;--line:#e5e7eb;--pri:#0f766e;--ok:#15803d;--warn:#b45309;--bad:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{background:var(--pri);color:#fff;padding:14px 16px;padding-top:calc(14px + env(safe-area-inset-top))}
+header h1{margin:0;font-size:18px}header p{margin:2px 0 0;opacity:.85;font-size:13px}
+main{max-width:860px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.mut{color:var(--mut);font-size:13px}.big{font-size:20px;font-weight:700}
+.badge{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.b-ok{background:#dcfce7;color:var(--ok)}.b-warn{background:#fef3c7;color:var(--warn)}.b-bad{background:#fee2e2;color:var(--bad)}.b-gray{background:#e5e7eb;color:#374151}.b-blue{background:#dbeafe;color:#1d4ed8}
+button,.btn{background:var(--pri);color:#fff;border:0;border-radius:9px;padding:9px 14px;font:inherit;font-weight:600;cursor:pointer}
+button.sec,.btn.sec{background:#e5e7eb;color:#111}button.bad{background:var(--bad)}button.sm{padding:6px 10px;font-size:13px}
+button.big-btn{width:100%;padding:13px;font-size:16px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;background:#fff;margin:4px 0 10px}
+label{font-size:13px;color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.stat b{display:block;font-size:19px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:6px}
+.tabs button{background:#e5e7eb;color:#111;white-space:nowrap}.tabs button.on{background:var(--pri);color:#fff}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:600;font-size:12px}
+dialog{border:0;border-radius:14px;padding:16px;width:min(440px,94vw)}dialog::backdrop{background:#0006}
+#busy{width:min(300px,86vw);text-align:center;padding:22px 18px;font-weight:600}#busy::backdrop{background:#0009}
+.spin{width:36px;height:36px;border:4px solid #e5e7eb;border-top-color:var(--pri);border-radius:50%;margin:0 auto 12px;animation:sp .8s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.warn{background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:12px;margin-bottom:12px}
+.ok{background:#f0fdf4;border:1px solid #86efac;border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.neg{color:var(--bad)}.right{text-align:right}
+@media print{header,.noprint,#toast{display:none!important}body{background:#fff;font-size:12pt}.card{border:0!important;padding:0!important}main{max-width:none}}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:99;max-width:90vw}
+</style>
+<style>
+h3{margin:0 0 10px}.cek{display:flex;gap:8px;align-items:flex-start;color:var(--ink);margin:8px 0}.cek input{width:auto;margin:3px 0 0}
+.aturan{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:12px}
+a.btn{display:block;text-align:center;text-decoration:none;padding:13px;margin-top:10px}
+</style>
+</head>
+<body>
+<header><h1 id="hTitle">Pendaftaran Penghuni</h1><p id="hSub">Isi data diri Anda</p></header>
+<main id="app"><div class="card">Memuat…</div></main>
+<div id="toast"></div>
+<script>
+/* daftar.html v1 */
+const API_URL = 'https://script.google.com/macros/s/AKfycbwGbqYdK0ituuhmp7RyhOHtuAUE_AMBLfFx6jP10a5Lodi6i501styh0AWw0fvNwEu6/exec';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(m) { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4500); }
+async function api(action, data = {}) {
+  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ action }, data)) });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error);
+  return j.data;
+}
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+function compress(file) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, 1400 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', .8).split(',')[1]); };
+    img.onerror = () => rej(new Error('Foto KTP tidak bisa dibaca. Gunakan foto JPG atau PNG.')); img.src = url;
+  });
+}
+function renderAturan(teks) {
+  let h = '', n = 0;
+  String(teks || '').split('\n').forEach(raw => {
+    const l = raw.trim(); if (!l) return;
+    if (n === 0) { h += `<h3 style="text-align:center;margin:0 0 4px">${esc(l)}</h3>`; n++; return; }
+    if (n === 1 && !l.startsWith('# ') && !/^\d+\./.test(l) && l.length < 60) { h += `<div class="mut" style="text-align:center;margin-bottom:10px">${esc(l)}</div>`; n++; return; }
+    n++;
+    if (l.startsWith('# ')) { h += `<h4 style="margin:16px 0 6px;color:var(--pri)">${esc(l.slice(2))}</h4>`; return; }
+    const m = /^(\d+)\.\s+(.*)$/.exec(l);
+    if (m) { h += `<div style="display:flex;gap:8px;margin:6px 0"><b style="min-width:26px">${m[1]}.</b><span>${esc(m[2])}</span></div>`; return; }
+    h += `<p style="margin:8px 0">${esc(l)}</p>`;
+  });
+  return h;
+}
+function sigPad(cv) {
+  const g = cv.getContext('2d'); let on = false, last = null, ink = 0;
+  const fit = () => {
+    const r = cv.getBoundingClientRect(), k = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    cv.width = Math.round((r.width || 300) * k); cv.height = Math.round((r.height || 170) * k);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.lineWidth = 2.5 * k; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; ink = 0;
+  };
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * cv.width / (r.width || 1), y: (e.clientY - r.top) * cv.height / (r.height || 1) }; };
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (x) {} on = true; last = pos(e); g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(last.x + .1, last.y + .1); g.stroke(); });
+  cv.addEventListener('pointermove', e => { if (!on) return; e.preventDefault(); const p = pos(e); g.beginPath(); g.moveTo(last.x, last.y); g.lineTo(p.x, p.y); g.stroke(); ink += Math.hypot(p.x - last.x, p.y - last.y); last = p; });
+  const up = () => { on = false; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  fit();
+  return { clear: fit, kosong: () => ink < 60 * (cv.width / (cv.getBoundingClientRect().width || cv.width)), data: () => cv.toDataURL('image/png').split(',')[1] };
+}
+
+let INFO, PAD, SENDING = false;
+const KUNCI = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+const inp = (id, label, extra = '') => `<label for="${id}">${label}</label><input id="${id}" ${extra}>`;
+const sel = (id, label, opts) => `<label for="${id}">${label}</label><select id="${id}"><option value="">Pilih…</option>${opts.map(o => `<option>${o}</option>`).join('')}</select>`;
+
+async function formView() {
+  INFO = await api('daftarInfo');
+  $('#hTitle').textContent = INFO.nama_usaha || 'Kost';
+  const lama = store.get('kost_daftar');
+  const maks = new Date(Date.parse(INFO.hari_ini) + 90 * 864e5).toISOString().slice(0, 10);
+  $('#app').innerHTML = `${lama ? `<div class="ok">Sudah pernah mendaftar dari HP ini? <a href="?t=${encodeURIComponent(lama)}">Lihat status pendaftaran</a></div>` : ''}
+  <div class="card"><h3>1. Rencana kost</h3>
+    <label for="lok">Lokasi kost</label><select id="lok"><option value="">Pilih…</option>${INFO.lokasi.map(l => `<option value="${esc(l.lokasi_id)}">${esc(l.nama)}</option>`).join('')}</select>
+    ${inp('tm', 'Tanggal masuk', `type="date" min="${INFO.hari_ini}" max="${maks}"`)}
+    ${sel('tj', 'Tujuan kost', ['Kerja', 'Kuliah', 'Tinggal', 'Lainnya'])}</div>
+  <div class="card"><h3>2. Data diri (sesuai KTP)</h3>
+    ${inp('nm', 'Nama lengkap', 'maxlength="60" autocomplete="name"')}
+    ${sel('jk', 'Jenis kelamin', ['Perempuan', 'Laki-laki'])}
+    ${inp('nik', 'NIK (16 angka)', 'inputmode="numeric" maxlength="16"')}
+    <label for="al">Alamat sesuai KTP</label><textarea id="al" rows="3" maxlength="200"></textarea>
+    ${inp('as', 'Asal daerah', 'maxlength="60" placeholder="contoh: Semarang"')}
+    ${inp('hp', 'Nomor WhatsApp aktif', 'inputmode="tel" autocomplete="tel" placeholder="0812xxxxxxxx"')}</div>
+  <div class="card"><h3>3. Pekerjaan</h3>
+    ${inp('pk', 'Pekerjaan', 'maxlength="60" placeholder="contoh: karyawan toko, mahasiswa"')}
+    ${inp('tk', 'Tempat kerja / kampus (opsional)', 'maxlength="100"')}</div>
+  <div class="card"><h3>4. Kontak darurat</h3>
+    <div class="mut" style="margin-bottom:8px">Dihubungi hanya jika ada kejadian mendesak.</div>
+    ${inp('dn', 'Nama', 'maxlength="60"')}
+    ${inp('dh', 'Hubungan', 'maxlength="30" placeholder="contoh: ibu, kakak, suami"')}
+    ${inp('dp', 'Nomor HP', 'inputmode="tel" placeholder="0812xxxxxxxx"')}</div>
+  <div class="card"><h3>5. Tata tertib</h3><div class="aturan" id="aturan"><span class="mut">Pilih lokasi kost dulu untuk menampilkan tata tertib.</span></div>
+    <label class="cek"><input type="checkbox" id="ok1"><span>Saya sudah membaca, memahami, dan menyetujui seluruh tata tertib.</span></label></div>
+  <div class="card"><h3>6. KTP dan tanda tangan</h3>
+    ${inp('ktp', 'Foto KTP (pastikan tulisan terbaca jelas)', 'type="file" accept="image/*"')}
+    <label>Tanda tangan (goreskan dengan jari)</label>
+    <canvas id="csig" style="width:100%;height:170px;border:1px dashed #94a3b8;border-radius:10px;background:#fff;touch-action:none;display:block"></canvas>
+    <div class="actions" style="margin:6px 0 10px"><button class="sm sec" id="clr" type="button">Hapus tanda tangan</button></div>
+    <label class="cek"><input type="checkbox" id="ok2"><span>Saya setuju data dan foto KTP saya disimpan pengelola untuk administrasi kost, dan kontak darurat dihubungi bila ada keadaan mendesak. Saya sudah memberi tahu orang tersebut. Jika batal masuk, saya dapat meminta data saya dihapus.</span></label>
+    <input id="web" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0">
+    <button class="big-btn" id="go" style="margin-top:8px">Kirim pendaftaran</button></div>`;
+  PAD = sigPad($('#csig'));
+  $('#clr').onclick = () => PAD.clear();
+  $('#lok').onchange = () => { const l = INFO.lokasi.find(x => x.lokasi_id === $('#lok').value); $('#aturan').innerHTML = l ? renderAturan(l.teks) : '<span class="mut">Pilih lokasi kost dulu.</span>'; $('#aturan').scrollTop = 0; $('#ok1').checked = false; };
+  $('#go').onclick = kirim;
+}
+
+async function kirim() {
+  if (SENDING) return;
+  const v = id => $('#' + id).value.trim();
+  const wajib = { lok: 'lokasi kost', tm: 'tanggal masuk', tj: 'tujuan kost', nm: 'nama lengkap', jk: 'jenis kelamin', nik: 'NIK', al: 'alamat KTP', as: 'asal daerah', hp: 'nomor WhatsApp', pk: 'pekerjaan', dn: 'nama kontak darurat', dh: 'hubungan kontak darurat', dp: 'nomor kontak darurat' };
+  for (const id in wajib) if (!v(id)) { $('#' + id).focus(); return toast('Isi ' + wajib[id]); }
+  if (!/^\d{16}$/.test(v('nik'))) { $('#nik').focus(); return toast('NIK harus 16 angka'); }
+  const file = $('#ktp').files[0];
+  if (!file) return toast('Unggah foto KTP');
+  if (PAD.kosong()) return toast('Tanda tangan belum diisi');
+  if (!$('#ok1').checked || !$('#ok2').checked) return toast('Centang kedua pernyataan persetujuan');
+  SENDING = true; const b = $('#go'); b.disabled = true; b.textContent = 'Mengirim… jangan tutup halaman';
+  try {
+    const l = INFO.lokasi.find(x => x.lokasi_id === v('lok'));
+    const r = await api('daftarKirim', { kunci: KUNCI, web: v('web'), lokasi_id: v('lok'), versi: l.versi, tanggal_masuk: v('tm'), tujuan: v('tj'), nama: v('nm'), jenis_kelamin: v('jk'), nik: v('nik'), alamat_ktp: v('al'), asal_daerah: v('as'), hp: v('hp'), pekerjaan: v('pk'), tempat_kerja: v('tk'), darurat_nama: v('dn'), darurat_hubungan: v('dh'), darurat_hp: v('dp'), setuju: true, setuju_data: true, ktp: { data: await compress(file) }, ttd: { data: PAD.data() }, perangkat: navigator.userAgent });
+    store.set('kost_daftar', r.token);
+    location.replace('?t=' + encodeURIComponent(r.token));
+  } catch (e) { toast(e.message); SENDING = false; b.disabled = false; b.textContent = 'Kirim pendaftaran'; }
+}
+
+const tglID = s => { const d = new Date(s + 'T00:00:00'); return isNaN(d) ? s : d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }); };
+const STATUS = {
+  Baru: ['b-warn', 'Menunggu penempatan kamar', 'Data Anda sudah kami terima. Pengelola akan memeriksa dan menentukan kamar serta deposit.'],
+  Ditolak: ['b-bad', 'Tidak dapat diproses', 'Silakan hubungi pengelola.'],
+  Batal: ['b-gray', 'Dibatalkan', 'Pendaftaran ini sudah dibatalkan.']
+};
+async function statusView(token) {
+  const d = await api('daftarStatus', { token });
+  $('#hTitle').textContent = d.nama_usaha || 'Kost'; $('#hSub').textContent = 'Status pendaftaran';
+  const s = STATUS[d.status] || ['b-blue', d.status, 'Hubungi pengelola untuk langkah berikutnya.'];
+  let wa = String(d.wa).replace(/\D/g, ''); if (wa[0] === '0') wa = '62' + wa.slice(1);
+  const link = location.href;
+  const pesan = `Halo, saya ${d.nama} sudah mengisi pendaftaran untuk ${d.lokasi}, rencana masuk ${tglID(d.tanggal_masuk)}.\nStatus saya: ${link}`;
+  $('#app').innerHTML = `<div class="card"><span class="badge ${s[0]}">${esc(s[1])}</span>
+    <h3 style="margin:10px 0 4px">${esc(d.nama)}</h3><div class="mut">${esc(d.lokasi)} • rencana masuk ${esc(tglID(d.tanggal_masuk))}</div>
+    <p>${esc(s[2])}</p>
+    ${d.status === 'Baru' ? `<a class="btn" target="_blank" rel="noopener" href="https://wa.me/${wa}?text=${encodeURIComponent(pesan)}">💬 Konfirmasi via WhatsApp</a>
+    <p class="mut">Ketuk tombol di atas supaya pengelola segera memproses, dan link halaman ini tersimpan di chat Anda.</p>` : ''}</div>`;
+}
+
+(async () => {
+  try {
+    const t = new URLSearchParams(location.search).get('t');
+    if (t) await statusView(t); else await formView();
+  } catch (e) { $('#app').innerHTML = `<div class="card neg">${esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>
